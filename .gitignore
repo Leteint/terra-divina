@@ -5,3 +5,6 @@ captures/
 dist/
 *.png
 !docs/*.png
+.buildozer/
+bin/
+!android/*.png

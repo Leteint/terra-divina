@@ -11,7 +11,7 @@ Un « god game » original, en Python. Vous êtes un dieu : vous modelez la terr
 - **Deux îles, un bras de mer** : élevez la terre dans la mer pour jeter un pont vers l'ennemi (l'ordinateur sait le faire aussi).
 - **Cinq rangs de fidèles**, selon leur force : vagabond, paysan, milicien, chevalier, prince. Survolez-les pour voir leur jauge de force. Deux ennemis qui se croisent se battent en duel, coup après coup.
 - **Cinq niveaux d'habitations**, de la tente au château : plus la terrasse plate est grande, plus la maison grandit.
-- **Trois pouvoirs** : modeler la terre, séisme, appel aux armes.
+- **Huit pouvoirs**, chacun à prix fixe en foi : modeler la terre, séisme, appel aux armes, marécage, montagne, chevalier, déluge et Armageddon.
 - **Jouable entièrement au clavier** (curseur, élever, abaisser, aplanir) ou à la souris.
 - **Réseau local** : un PC héberge, l'autre trouve la partie tout seul.
 - **Musique composée à la volée** : nappes et harpe en ré mineur, mélodie improvisée à chaque partie.
@@ -47,7 +47,9 @@ Sous Windows, accepter la demande du pare-feu (« Autoriser l'accès », réseau
 
 Avec Tailscale, on peut aussi jouer entre deux sites : il suffit de taper l'adresse 100.x de l'hôte. Dans ce cas, la partie n'apparaît pas seule dans la liste.
 
-Si le second joueur se déconnecte, l'ordinateur prend sa place.
+Si un joueur se déconnecte, l'ordinateur prend sa place.
+
+**Serveur pour deux joueurs** : un PC choisit **Partie en réseau local → Serveur pour deux joueurs**. Il fait tourner la partie sans y jouer (on peut la regarder à l'écran), et deux appareils la rejoignent, par exemple deux téléphones : le premier arrivé a les bleus, le second les rouges.
 
 ## Commandes
 
@@ -55,7 +57,7 @@ Si le second joueur se déconnecte, l'ordinateur prend sa place.
 |---|---|
 | Jouer au clavier (sans souris) | flèches ou ZQSD : déplacer le curseur (Maj : plus vite) · E élever · A abaisser · R aplanir autour du curseur (maintenir pour répéter) · Tab : sauter d'une de vos habitations à l'autre · Entrée : lancer le pouvoir choisi |
 | Jouer à la souris | clic gauche élever / clic droit abaisser (maintenir pour répéter) ; souris au bord de l'écran pour déplacer la vue ; clic sur la mini-carte |
-| Pouvoirs | 1 modeler · 2 séisme (150 de foi) · 3 appel aux armes (40), ou clic sur les boutons en bas |
+| Pouvoirs | touches 1 à 8, ou clic sur les boutons en bas (voir la liste ci-dessous) |
 | Zoom | molette (centrée sur la souris), + / −, Origine = 100 % |
 | Menu | ↑ ↓ puis Entrée, ou la souris |
 | Divers | Espace pause · M musique · T territoire · G grille · F11 plein écran · F1 aide · N deux fois : nouvelle île · Échap menu |
@@ -72,6 +74,16 @@ La musique est composée par le jeu lui-même (nappes d'accords et harpe en ré 
 - On ne peut modeler que sur son territoire : les pointillés autour de ses habitations et de ses fidèles.
 - **Séisme** : la terre se déforme autour du point visé et les habitations touchées s'écroulent.
 - **Appel aux armes** : on plante un drapeau. Les fidèles et la moitié des habitants s'y rassemblent. Si le drapeau est planté sur l'ennemi, ils l'attaquent.
+
+| Sort | Foi | Effet |
+|---|---|---|
+| Appel aux armes | 40 | rassemble ses fidèles autour d'un drapeau |
+| Marécage | 90 | change la zone visée en marais, même chez l'ennemi : on n'y bâtit plus, les fidèles qui y entrent sont engloutis ; remodeler la terre l'assèche |
+| Chevalier | 120 | tous ses fidèles en route (et la moitié de l'habitation la plus proche) s'unissent en un chevalier, qui part raser les habitations ennemies par la terre ferme |
+| Séisme | 150 | la terre se déforme, les habitations touchées s'écroulent |
+| Montagne | 200 | une montagne surgit sur la zone visée, même hors de son territoire |
+| Déluge | 450 | les eaux montent : tout le relief descend d'un niveau |
+| Armageddon | 800 | tous les habitants des deux camps quittent leurs demeures et se battent dans une arène surgie au centre : il ne reste qu'un vainqueur |
 - En duel, chaque peuple part de sa propre île, séparée de l'autre par un bras de mer : élever la terre dans la mer construit un pont. Les deux îles sont symétriques, donc équitables.
 - La partie est gagnée quand le peuple adverse a disparu.
 

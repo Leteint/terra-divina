@@ -120,24 +120,32 @@ class Connexion:
 
 
 class Hote:
-    """Attend un second joueur et annonce la partie sur le réseau local."""
+    """Attend les joueurs et annonce la partie sur le réseau local.
 
-    def __init__(self, nom="Partie", port=PORT_TCP, annoncer=True):
+    places = 1 : l'hôte joue les bleus, le joueur qui arrive a les rouges.
+    places = 2 : serveur seul (il ne joue pas) ; le 1er arrivé a les bleus, le 2e les rouges."""
+
+    def __init__(self, nom="Partie", port=PORT_TCP, annoncer=True, places=1):
         self.nom = nom[:40]
         self.port = port
+        self.places = places
+        self.liens = []             # [(camp, Connexion)]
         self.connexion = None
         self.erreur = None
         self.actif = True
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(("", port))
-        self.srv.listen(1)
+        self.srv.listen(2)
         threading.Thread(target=self._attente, daemon=True).start()
         if annoncer:
             threading.Thread(target=self._annonce, daemon=True).start()
 
+    def complet(self):
+        return len(self.liens) >= self.places
+
     def _attente(self):
-        while self.actif and self.connexion is None:
+        while self.actif and not self.complet():
             try:
                 sock, adr = self.srv.accept()
             except OSError:
@@ -152,17 +160,22 @@ class Hote:
                     _envoyer(sock, {"t": "refus", "raison": "versions du jeu différentes"})
                     sock.close()
                     continue
-                _envoyer(sock, {"t": "bienvenue", "camp": 1, "nom": self.nom})
+                camp = 1 if self.places == 1 else len(self.liens)
+                _envoyer(sock, {"t": "bienvenue", "camp": camp, "nom": self.nom})
                 self.adresse_client = adr[0]
-                self.connexion = Connexion(sock)
+                conn = Connexion(sock)
+                self.liens.append((camp, conn))
+                if self.places == 1:
+                    self.connexion = conn
             except Exception:
                 sock.close()
 
     def _annonce(self):
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         u.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        msg = json.dumps({"jeu": SIGNATURE, "v": VERSION_PROTO, "nom": self.nom, "port": self.port}).encode()
-        while self.actif and self.connexion is None:
+        while self.actif and not self.complet():
+            nom = self.nom if self.places == 1 else f"{self.nom} ({len(self.liens)}/2 joueurs)"
+            msg = json.dumps({"jeu": SIGNATURE, "v": VERSION_PROTO, "nom": nom[:40], "port": self.port}).encode()
             for dest in ("255.255.255.255", "127.255.255.255"):
                 try:
                     u.sendto(msg, (dest, PORT_UDP))
@@ -177,8 +190,8 @@ class Hote:
             self.srv.close()
         except OSError:
             pass
-        if self.connexion:
-            self.connexion.fermer()
+        for _, c in self.liens:
+            c.fermer()
 
 
 def rejoindre(adresse, port=PORT_TCP, delai=5):

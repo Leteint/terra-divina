@@ -2,7 +2,7 @@
 import math
 import random
 
-from .regles import N, POUVOIRS, SEISME, APPEL, NIVEAUX
+from .regles import N, POUVOIRS, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, NIVEAUX
 
 NIVEAUX_IA = {  # délai entre deux décisions (s), réserve de foi, agressivité, paix initiale (s), supériorité exigée
     "facile": (2.6, 60, .3, 480, 3.2),
@@ -21,6 +21,7 @@ class IA:
         self.t = 1.5
         self.t_attaque = paix + self.rng.uniform(0, 30)
         self.t_seisme = paix + self.rng.uniform(60, 120) / self.agressivite
+        self.t_sorts = paix + self.rng.uniform(30, 90) / self.agressivite    # marécage, montagne, chevalier, déluge
         self.relie = False            # un chemin à pied mène-t-il à l'ennemi ?
         self.t_relie = 0.0
 
@@ -30,6 +31,7 @@ class IA:
         self.t_attaque -= dt
         self.t_seisme -= dt
         self.t_relie -= dt
+        self.t_sorts -= dt
         if self.t > 0 or m.gagnant is not None:
             return
         self.t = self.delai * self.rng.uniform(.7, 1.3)
@@ -49,6 +51,9 @@ class IA:
         if self.t_attaque <= 0 and self.relie and self.attaquer(mes_hab):
             return
         if self.t_seisme <= 0 and self.niveau != "facile" and self.seisme():
+            return
+        if self.t_sorts <= 0 and self.niveau != "facile" and self.sorts(mes_hab):
+            self.t_sorts = self.rng.uniform(50, 100) / self.agressivite
             return
         self.aplanir(mes_hab)
 
@@ -78,6 +83,48 @@ class IA:
         m.appel(c, cible.i, cible.j)
         self.t_attaque = self.rng.uniform(40, 70) / self.agressivite
         return True
+
+    def foyer_ennemi(self, niveau_min=1):
+        """L'habitation ennemie au cœur de la plus forte concentration ennemie."""
+        m, c = self.monde, self.camp
+        ennemies = [h for h in m.habitations.values() if h.camp != c and h.niveau >= niveau_min]
+        if not ennemies:
+            return None
+        return max(ennemies, key=lambda h: sum(g.pop for g in m.habitations.values()
+                                               if g.camp != c and abs(g.i - h.i) <= 3 and abs(g.j - h.j) <= 3))
+
+    def sorts(self, mes_hab):
+        m, c = self.monde, self.camp
+        libre = m.foi[c] - self.reserve
+        # le chevalier, quand un passage mène à l'ennemi et qu'assez de fidèles sont en route
+        en_route = sum(f.pop for f in m.fideles if f.camp == c and f.mode != "chevalier")
+        if self.relie and en_route >= 25 and libre >= POUVOIRS[CHEVALIER][1] and mes_hab:
+            ennemi = self.foyer_ennemi(0)
+            if ennemi:
+                base = min(mes_hab, key=lambda h: (h.i - ennemi.i) ** 2 + (h.j - ennemi.j) ** 2)
+                if m.chevalier(c, base.i, base.j) is None:
+                    return True
+        # l'Armageddon, quand on est nettement plus nombreux (normal et difficile)
+        if libre >= POUVOIRS[ARMAGEDDON][1] + 50 and not m.armageddon:
+            if m.stats(c)[0] > 1.5 * max(1, m.stats(1 - c)[0]) and m.armageddon_(c) is None:
+                return True
+        # le déluge (difficile), si l'ennemi vit plus bas que nous
+        if self.niveau == "difficile" and libre >= POUVOIRS[DELUGE][1] + 100:
+            bas = lambda camp: sum(1 for h in m.habitations.values() if h.camp == camp and m.plate(h.i, h.j) == 1)
+            if bas(1 - c) >= bas(c) + 6 and m.deluge(c) is None:
+                return True
+        cible = self.foyer_ennemi(1)
+        if cible is None:
+            return False
+        if any(g.camp == c and abs(g.i - cible.i) <= 4 and abs(g.j - cible.j) <= 4 for g in m.habitations.values()):
+            return False                  # jamais sur ses propres habitations
+        # la montagne (difficile) sur les grandes demeures, sinon le marécage
+        if self.niveau == "difficile" and cible.niveau >= 3 and libre >= POUVOIRS[MONTAGNE][1] + 60:
+            if m.montagne(c, cible.i, cible.j) is None:
+                return True
+        if libre >= POUVOIRS[MARAIS][1] + 30 and m.marecage(c, cible.i, cible.j) is None:
+            return True
+        return False
 
     def seisme(self):
         m, c = self.monde, self.camp

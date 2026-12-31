@@ -4,10 +4,12 @@ import random
 
 from .regles import (N, MAXH, COUT_CASE, FOI_DEPART, FOI_PAR_HABITANT, CROISSANCE,
                      VITESSE_FIDELE, MAX_FIDELES, NIVEAUX, POUVOIRS, SEISME, APPEL,
+                     MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
                      RAYON_SEISME, DUREE_APPEL, INFLUENCE_HAB, INFLUENCE_FIDELE,
                      DEPARTS, CAMPS, clamp)
 
 NV = N + 1          # nombre de sommets par côté
+CODES_MODE = {"libre": "l", "appel": "a", "assaut": "s", "chevalier": "c", "armageddon": "g"}
 
 
 class Habitation:
@@ -22,7 +24,7 @@ class Habitation:
 
 
 class Fidele:
-    __slots__ = ("id", "x", "y", "pop", "camp", "cible", "pause", "phase", "mode", "assaut", "duel", "t_coup")
+    __slots__ = ("id", "x", "y", "pop", "camp", "cible", "pause", "phase", "mode", "assaut", "duel", "t_coup", "chemin")
 
     def __init__(self, ident, x, y, pop, camp, mode="libre"):
         self.id = ident
@@ -32,10 +34,11 @@ class Fidele:
         self.cible = None
         self.pause = 0.0
         self.phase = (ident * 2.399) % 6.283
-        self.mode = mode          # "libre", "appel" (rejoint le drapeau) ou "assaut"
+        self.mode = mode          # "libre", "appel" (rejoint le drapeau), "assaut" ou "chevalier"
         self.assaut = None        # habitation visée (i, j)
         self.duel = None          # id de l'adversaire pendant un combat
         self.t_coup = 0.0
+        self.chemin = None        # itinéraire du chevalier : cases à traverser
 
 
 class Monde:
@@ -45,6 +48,10 @@ class Monde:
         self.limite_influence = influence
         self.h = [[0] * NV for _ in range(NV)]
         self.habitations = {}
+        self.marais = set()                     # cases de marécage
+        self.armageddon = False                 # bataille finale en cours
+        self.champ = None                       # distance (en cases) de chaque case au centre de l'arène
+        self.t_champ = 0.0
         self.fideles = []
         self.foi = [FOI_DEPART, FOI_DEPART]
         self.noyes = [0, 0]
@@ -167,7 +174,11 @@ class Monde:
             self.h[a][b] = v
             if self.sales is not None:
                 self.sales.add((a, b))
+            if self.marais:                     # remodeler la terre assèche le marais
+                for c in ((a, b), (a - 1, b), (a, b - 1), (a - 1, b - 1)):
+                    self.marais.discard(c)
         self.version += 1
+        self.champ = None
 
     # ------------------------------------------------------------ pouvoirs
     def peut_agir(self, camp, i, j):
@@ -216,6 +227,188 @@ class Monde:
         if fait:
             return None
         return erreur or "Déjà plat ici"
+
+    def payer(self, camp, pouvoir):
+        """Renvoie un message d'erreur, ou None après avoir prélevé le coût du pouvoir."""
+        cout = POUVOIRS[pouvoir][1]
+        if self.gagnant is not None:
+            return "La partie est finie"
+        if self.foi[camp] < cout:
+            return f"Pas assez de foi ({cout} nécessaires)"
+        self.foi[camp] -= cout
+        return None
+
+    def marquer_case(self, i, j):
+        if self.sales is not None:
+            for c in ((i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)):
+                self.sales.add(c)
+
+    def marecage(self, camp, i, j):
+        """Marécage sur la zone visée (même hors de son territoire) : on ne peut plus y bâtir,
+        et les fidèles qui s'y aventurent sont engloutis. Remodeler la terre l'assèche."""
+        cases = [(a, b) for a in range(i - RAYON_MARAIS - 1, i + RAYON_MARAIS + 1)
+                 for b in range(j - RAYON_MARAIS - 1, j + RAYON_MARAIS + 1)
+                 if math.hypot(a + .5 - i, b + .5 - j) <= RAYON_MARAIS + .3 and self.plate(a, b) is not None]
+        if not cases:
+            return "Il faut un terrain plat pour un marécage"
+        err = self.payer(camp, MARAIS)
+        if err:
+            return err
+        for (a, b) in cases:
+            self.marais.add((a, b))
+            self.marquer_case(a, b)
+            hab = self.habitations.pop((a, b), None)
+            if hab is not None:
+                self.noyes[hab.camp] += hab.pop
+                self.effets.append(("ruine", a + .5, b + .5, hab.camp))
+                if hab.camp != camp:
+                    self.evenements.append((hab.camp, "Un marécage a englouti une de vos habitations !"))
+        self.effets.append(("marais", i, j, camp))
+        self.version += 1
+        return None
+
+    def montagne(self, camp, i, j):
+        """Fait surgir une montagne sur la zone visée (même hors de son territoire)."""
+        if not (1 < i < N - 1 and 1 < j < N - 1):
+            return "Impossible ici"
+        err = self.payer(camp, MONTAGNE)
+        if err:
+            return err
+        for k in range(HAUTEUR_MONTAGNE):
+            for (a, b) in ((i, j),) if k < 2 else ((i, j), (i + 1, j), (i, j + 1), (i - 1, j), (i, j - 1)):
+                plan = self.planifier(a, b, 1)
+                plan = {c: v for c, v in plan.items() if math.hypot(c[0] - i, c[1] - j) <= RAYON_MONTAGNE + 1.5}
+                if plan:
+                    self.appliquer(plan)
+        self.verifier_habitations()
+        self.effets.append(("montagne", i, j, camp))
+        self.evenements.append((-1, "Une montagne surgit de terre !"))
+        return None
+
+    def chevalier(self, camp, i, j):
+        """Tous les fidèles en route du camp s'unissent en un chevalier, qui part combattre l'ennemi."""
+        i, j = int(clamp(i, 0, N - 1)), int(clamp(j, 0, N - 1))
+        if self.eau(i, j) or (i, j) in self.marais:
+            return "Choisissez la terre ferme pour le chevalier"
+        if not self.peut_agir(camp, i, j):
+            return "Le chevalier se lève sur votre territoire"
+        miens = [f for f in self.fideles if f.camp == camp and f.mode != "chevalier"]
+        maison = min((h for h in self.habitations.values() if h.camp == camp and h.pop >= 2
+                      and math.hypot(h.i - i, h.j - j) <= 8),
+                     key=lambda h: math.hypot(h.i - i, h.j - j), default=None)
+        renfort = maison.pop // 2 if maison else 0
+        force = sum(f.pop for f in miens) + renfort
+        if force < 2:
+            return "Pas assez de fidèles ici pour former un chevalier"
+        err = self.payer(camp, CHEVALIER)
+        if err:
+            return err
+        if maison:
+            maison.pop -= renfort
+        ids = {f.id for f in miens}
+        self.fideles = [f for f in self.fideles if f.id not in ids]
+        for f in miens:
+            self.effets.append(("rallie", f.x, f.y, camp))
+        ch = Fidele(self.nouvel_id(), i + .5, j + .5, force, camp, "chevalier")
+        ch.pause = 1.0
+        self.fideles.append(ch)
+        self.effets.append(("prise", i + .5, j + .5, camp))
+        self.evenements.append((camp, f"Un chevalier de force {force} se lève et part au combat !"))
+        self.evenements.append((1 - camp, "Un chevalier ennemi est en marche !"))
+        return None
+
+    def deluge(self, camp, i=0, j=0):
+        """Les eaux montent : tout le relief descend d'un niveau."""
+        err = self.payer(camp, DELUGE)
+        if err:
+            return err
+        for a in range(NV):
+            for b in range(NV):
+                if self.h[a][b] > 0:
+                    self.h[a][b] -= 1
+        self.marais = {c for c in self.marais if self.plate(*c) is not None}
+        self.sales = None
+        self.champ = None
+        self.version += 1
+        self.verifier_habitations()
+        self.effets.append(("deluge", N / 2, N / 2, camp))
+        self.evenements.append((-1, "Déluge ! Les eaux montent sur toute la terre"))
+        return None
+
+    def armageddon_(self, camp, i=0, j=0):
+        """Armageddon : tous les habitants des deux camps quittent leurs demeures et marchent
+        vers une arène surgie au centre de la carte, où ils se battent jusqu'au dernier."""
+        if self.armageddon:
+            return "L'Armageddon a déjà commencé"
+        err = self.payer(camp, ARMAGEDDON)
+        if err:
+            return err
+        c = N // 2
+        # l'arène au centre, et une chaussée qui la relie à chaque île
+        for a in range(NV):
+            for b in range(NV):
+                if not (0 < a < N and 0 < b < N):
+                    continue
+                dans_arene = math.hypot(a - c, b - c) <= 6
+                u = (a - b) / 1.4142                # écart à la diagonale qui relie les deux îles
+                chaussee = abs(u) <= 1.6 and min(DEPARTS[0][0], DEPARTS[1][0]) * N - 4 <= (a + b) / 2 <= max(DEPARTS[0][0], DEPARTS[1][0]) * N + 4
+                if (dans_arene or chaussee) and self.h[a][b] == 0:
+                    self.h[a][b] = 1
+        self.marais = {m for m in self.marais if math.hypot(m[0] - c, m[1] - c) > 7}
+        self.sales = None
+        self.version += 1
+        for hab in list(self.habitations.values()):
+            self.fideles.append(Fidele(self.nouvel_id(), hab.i + .5, hab.j + .5, hab.pop, hab.camp, "armageddon"))
+            self.effets.append(("ruine", hab.i + .5, hab.j + .5, hab.camp))
+        self.habitations = {}
+        for f in self.fideles:
+            f.mode, f.cible, f.assaut, f.chemin = "armageddon", None, None, None
+        self.ralliement = [None, None]
+        self.armageddon = True
+        self.champ = None
+        self.effets.append(("armageddon", c, c, camp))
+        self.evenements.append((-1, "ARMAGEDDON ! Tous les peuples marchent vers la bataille finale"))
+        return None
+
+    def calculer_champ(self):
+        """Distance à pied de chaque case au centre de l'arène (on suit la pente vers 0)."""
+        from collections import deque
+        c = (N // 2, N // 2)
+        champ = {c: 0}
+        file = deque([c])
+        while file:
+            i, j = file.popleft()
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                n = (i + di, j + dj)
+                if n in champ or not (0 <= n[0] < N and 0 <= n[1] < N) or self.eau(*n) or n in self.marais:
+                    continue
+                if di and dj and (self.eau(i + di, j) or self.eau(i, j + dj)):
+                    continue
+                champ[n] = champ[(i, j)] + 1
+                file.append(n)
+        self.champ = champ
+
+    def vers_arene(self, f):
+        """Cible du prochain pas d'un fidèle pendant l'Armageddon."""
+        if self.champ is None:
+            self.calculer_champ()
+        ici = (int(f.x), int(f.y))
+        d = self.champ.get(ici)
+        if d is None:
+            f.pause = 1.0                   # coupé du reste du monde : il attend
+            return None
+        if d <= 4:                          # dans l'arène : sus à l'ennemi le plus proche
+            ennemi = min((g for g in self.fideles if g.camp != f.camp),
+                         key=lambda g: (g.x - f.x) ** 2 + (g.y - f.y) ** 2, default=None)
+            if ennemi is not None:
+                return (ennemi.x, ennemi.y)
+            return (N / 2, N / 2)
+        i, j = ici
+        for di, dj in ((1, 1), (-1, -1), (1, -1), (-1, 1), (1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (i + di, j + dj)
+            if self.champ.get(n, 1e9) < d:
+                return (n[0] + .5, n[1] + .5)
+        return (N / 2, N / 2)
 
     def seisme(self, camp, i, j):
         cout = POUVOIRS[SEISME][1]
@@ -309,7 +502,7 @@ class Monde:
         return niv
 
     def constructible(self, i, j):
-        if self.plate(i, j) is None:
+        if self.plate(i, j) is None or (i, j) in self.marais:
             return False
         hb = self.habitations
         for a in range(i - 2, i + 3):
@@ -451,6 +644,61 @@ class Monde:
         f.pause = .3
         return False
 
+    def chemin(self, depart, but, limite=6000):
+        """Itinéraire à pied (sans eau ni marais) entre deux cases, ou None. Pas de coin coupé au ras de l'eau."""
+        from collections import deque
+        if depart == but:
+            return []
+        libre = lambda a, b: 0 <= a < N and 0 <= b < N and not self.eau(a, b) and (a, b) not in self.marais
+        prec = {depart: None}
+        file = deque([depart])
+        while file and len(prec) < limite:
+            c = file.popleft()
+            if c == but:
+                break
+            i, j = c
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                n = (i + di, j + dj)
+                if n in prec or not (libre(*n) or n == but):
+                    continue
+                if di and dj and not (libre(i + di, j) and libre(i, j + dj)):
+                    continue
+                prec[n] = c
+                file.append(n)
+        if but not in prec:
+            return None
+        out = []
+        c = but
+        while c != depart:
+            out.append(c)
+            c = prec[c]
+        return out[::-1]
+
+    def ennemi_le_plus_proche(self, camp, x, y):
+        best, bd = None, 1e9
+        for hab in self.habitations.values():
+            if hab.camp != camp:
+                d = (hab.i + .5 - x) ** 2 + (hab.j + .5 - y) ** 2
+                if d < bd:
+                    best, bd = hab, d
+        return best
+
+    def charge(self, f, hab):
+        """Le chevalier ne prend pas les habitations : il les rase."""
+        if f.pop > hab.pop:
+            f.pop -= max(1, hab.pop // 2)
+            del self.habitations[(hab.i, hab.j)]
+            self.effets.append(("ruine", hab.i + .5, hab.j + .5, hab.camp))
+            self.effets.append(("combat", hab.i + .5, hab.j + .5, -1))
+            if hab.niveau >= 2:
+                self.evenements.append((hab.camp, "Le chevalier ennemi a rasé une de vos habitations !"))
+            f.assaut, f.cible, f.chemin, f.pause = None, None, None, .5
+            return True
+        hab.pop = max(1, hab.pop - f.pop)
+        self.effets.append(("combat", hab.i + .5, hab.j + .5, -1))
+        self.evenements.append((f.camp, "Votre chevalier est tombé"))
+        return False
+
     def assaillir(self, f, hab):
         """Un fidèle entre dans une habitation ennemie."""
         if f.pop > hab.pop:
@@ -478,6 +726,10 @@ class Monde:
             self.noyes[f.camp] += f.pop
             self.effets.append(("noyade", f.x, f.y, f.camp))
             return False
+        if (ci, cj) in self.marais:
+            self.noyes[f.camp] += f.pop
+            self.effets.append(("englouti", f.x, f.y, f.camp))
+            return False
         if f.duel is not None:                  # en plein combat : on ne bouge pas
             return True
         if f.pause > 0:
@@ -494,6 +746,33 @@ class Monde:
             hab = self.habitations.get(f.assaut)
             if hab is None or hab.camp == f.camp:
                 f.mode, f.cible, f.assaut = "libre", None, None
+            else:
+                f.cible = (hab.i + .5, hab.j + .5)
+        elif f.mode == "armageddon":
+            if f.cible is None or self.rng.random() < .06:     # on réajuste sa route de temps en temps
+                f.cible = self.vers_arene(f)
+            if f.cible is not None and self.avancer(f, dt):
+                f.cible = None
+            return True
+        elif f.mode == "chevalier":
+            hab = self.habitations.get(f.assaut) if f.assaut else None
+            if hab is None or hab.camp == f.camp or f.chemin is None:
+                f.chemin = None
+                ici = (int(f.x), int(f.y))
+                # la plus proche des habitations ennemies qu'on peut atteindre à pied
+                for cand in sorted((h for h in self.habitations.values() if h.camp != f.camp),
+                                   key=lambda h: (h.i - f.x) ** 2 + (h.j - f.y) ** 2)[:6]:
+                    ch = self.chemin(ici, (cand.i, cand.j))
+                    if ch is not None:
+                        hab, f.chemin, f.assaut = cand, ch, (cand.i, cand.j)
+                        break
+                if f.chemin is None:
+                    f.assaut, f.cible = None, None
+                    f.pause = 2.0           # pas de passage : il attend un pont
+                    return True
+            if f.chemin:
+                a, b = f.chemin[0]
+                f.cible = (a + .5, b + .5)
             else:
                 f.cible = (hab.i + .5, hab.j + .5)
         if f.cible is None:
@@ -527,7 +806,16 @@ class Monde:
                 return True
             f.cible = (case[0] + .5, case[1] + .5)
         arrive = self.avancer(f, dt)
-        if f.mode == "assaut":
+        if f.mode == "chevalier":
+            hab = self.habitations.get(f.assaut) if f.assaut else None
+            if hab is not None and hab.camp != f.camp and math.hypot(hab.i + .5 - f.x, hab.j + .5 - f.y) < .55:
+                return self.charge(f, hab)
+            if arrive and f.chemin:
+                f.chemin.pop(0)
+                f.cible = None
+            elif f.cible is None:           # bloqué (le terrain a changé) : nouvel itinéraire
+                f.chemin = None
+        elif f.mode == "assaut":
             hab = self.habitations.get(f.assaut)
             if hab is not None and hab.camp != f.camp and math.hypot(hab.i + .5 - f.x, hab.j + .5 - f.y) < .55:
                 self.assaillir(f, hab)
@@ -660,11 +948,13 @@ class Monde:
             "gag": self.gagnant,
             "ral": [None if r is None else [round(r[0], 2), round(r[1], 2), round(r[2], 1)] for r in self.ralliement],
             "hab": [[h.i, h.j, h.pop, h.niveau, h.camp] for h in self.habitations.values()],
-            "fid": [[f.id, round(f.x, 3), round(f.y, 3), f.pop, f.camp, f.mode == "appel", f.duel is not None]
+            "fid": [[f.id, round(f.x, 3), round(f.y, 3), f.pop, f.camp, CODES_MODE[f.mode], f.duel is not None]
                     for f in self.fideles],
+            "mar": [a * N + b for (a, b) in self.marais],
             "nc": self.ncamps,
             "tps": round(self.temps, 1),
             "inf": self.limite_influence,
+            "arm": self.armageddon,
         }
         if avec_relief:
             d["h"] = "".join(chr(48 + v) for ligne in self.h for v in ligne)
@@ -679,6 +969,7 @@ class Monde:
         self.ncamps = int(d["nc"])
         self.temps = float(d.get("tps", self.temps))
         self.limite_influence = bool(d["inf"])
+        self.armageddon = bool(d.get("arm"))
         self.ralliement = [None if r is None else list(r) for r in d["ral"]]
         if "h" in d and len(d["h"]) == NV * NV:
             s = d["h"]
@@ -696,8 +987,15 @@ class Monde:
             hab.niveau = int(clamp(niv, 0, len(NIVEAUX) - 1))
             self.habitations[(hab.i, hab.j)] = hab
         self.fideles = []
+        marais = {(int(v) // N, int(v) % N) for v in d.get("mar", [])}
+        if marais != self.marais:
+            for c in marais ^ self.marais:
+                self.marquer_case(*c)
+            self.marais = marais
+            self.version += 1
+        modes = {"l": "libre", "a": "appel", "s": "assaut", "c": "chevalier"}
         for k, x, y, p, c, a, duel in d["fid"]:
-            f = Fidele(int(k), float(x), float(y), int(p), int(c) & 1, "appel" if a else "libre")
+            f = Fidele(int(k), float(x), float(y), int(p), int(c) & 1, modes.get(str(a)[:1], "libre"))
             f.duel = -1 if duel else None
             self.fideles.append(f)
         self.calculer_influence()

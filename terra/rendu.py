@@ -468,6 +468,9 @@ class Rendu:
             base = melange(MER_HAUTE, MER_PROFONDE, (d - 1) / 5) if d < 99 else MER_PROFONDE
             return teinte(base, 1 + (bruit - .5) * .04), True
         moy = sum(c) / 4
+        if (i, j) in monde.marais:
+            base = melange((70, 84, 46), (52, 70, 58), bruit)
+            return teinte(base, eclairage(c) * (1 + (bruit - .5) * .1)), False
         if min(c) == 0:
             base = melange((222, 208, 152), (190, 196, 120), clamp(moy - .5, 0, 1) * .5)
         else:
@@ -518,6 +521,8 @@ class Rendu:
                 col, eau = self.couleur_case(monde, i, j, prof)
                 pygame.draw.polygon(surf, col, pts)
                 if not eau:
+                    if (i, j) in monde.marais:
+                        self.dessiner_marais(surf, i, j, c[0])
                     if self.grille:
                         pygame.draw.polygon(surf, teinte(col, .93), pts, 1)
                     pygame.draw.polygon(masque, (0, 0, 0), pts)
@@ -526,6 +531,22 @@ class Rendu:
         surf.set_clip(None)
         masque.set_clip(None)
         return prof
+
+    def dessiner_marais(self, surf, i, j, h):
+        """Flaques d'eau croupie et roseaux sur une case de marécage."""
+        for k in range(3):
+            u, v = .2 + hachage(i, j, 40 + k) * .6, .2 + hachage(i, j, 50 + k) * .6
+            x, y = iso(i + u, j + v, h)
+            w = 6 + int(hachage(i, j, 60 + k) * 6)
+            pygame.draw.ellipse(surf, (58, 88, 84), (x - w / 2, y - 2, w, 4))
+            pygame.draw.ellipse(surf, (90, 124, 112), (x - w / 2 + 1, y - 2, w - 3, 2))
+        for k in range(4):
+            u, v = .15 + hachage(i, j, 70 + k) * .7, .15 + hachage(i, j, 80 + k) * .7
+            x, y = iso(i + u, j + v, h)
+            haut = 4 + int(hachage(i, j, 90 + k) * 4)
+            pygame.draw.line(surf, (96, 112, 52), (x, y), (x - 1, y - haut), 1)
+            pygame.draw.line(surf, (110, 126, 60), (x + 2, y), (x + 3, y - haut + 1), 1)
+            pygame.draw.rect(surf, (96, 66, 40), (x - 2, y - haut - 2, 2, 3))
 
     def placer_reflets(self, prof, zone=None, rng=None):
         rng = rng or random.Random(11)
@@ -557,7 +578,7 @@ class Rendu:
             if not (0 <= i < N and 0 <= j < N):
                 continue
             c = monde.coins(i, j)
-            if min(c) == 0:
+            if min(c) == 0 or (i, j) in monde.marais:
                 continue
             moy = sum(c) / 4
             plat = c[0] == c[1] == c[2] == c[3]
@@ -635,6 +656,41 @@ class Rendu:
                                                      (255, 244, 190) if rng() < .7 else (255, 255, 255), 1.3, 80))
                 self.particules.append(Particule(sx + (rng() - .5) * 8, sy - 2, (rng() - .5) * 16, -8, .5,
                                                  (176, 160, 130), 2.6))
+            elif typ == "englouti":            # un fidèle avalé par le marais : bulles de vase
+                self.anneaux.append([sx, sy, 10, .9, .9, (120, 140, 90)])
+                for _ in range(6):
+                    self.particules.append(Particule(sx + (rng() - .5) * 6, sy, (rng() - .5) * 12, -18 - rng() * 14, .7,
+                                                     (110, 130, 80), 2, 60))
+            elif typ == "marais":
+                for _ in range(40):
+                    a, r = rng() * 6.28, rng() * RAYON_SEISME * .8
+                    px, py = iso(x + math.cos(a) * r, y + math.sin(a) * r, monde.altitude(x, y))
+                    self.particules.append(Particule(px, py, (rng() - .5) * 10, -10 - rng() * 20, 1.2 + rng() * .5,
+                                                     (96, 120, 80) if rng() < .6 else (150, 170, 120), 2.5, 20))
+            elif typ == "montagne":
+                self.secousse = 1.0
+                for _ in range(50):
+                    a, r = rng() * 6.28, rng() * 4
+                    h = monde.altitude(x + math.cos(a) * r, y + math.sin(a) * r)
+                    px, py = iso(x + math.cos(a) * r, y + math.sin(a) * r, h)
+                    self.particules.append(Particule(px, py, (rng() - .5) * 40, -40 - rng() * 50, 1.0 + rng() * .5,
+                                                     (156, 140, 120), 3, 90))
+            elif typ == "deluge":
+                self.secousse = .6
+                for _ in range(120):
+                    px, py = rng() * SURF_W, rng() * SURF_H
+                    self.particules.append(Particule(px, py, 0, 160, .6 + rng() * .5, (190, 220, 255), 1.4, 0))
+            elif typ == "armageddon":
+                self.secousse = 2.0
+                for _ in range(160):
+                    px, py = rng() * SURF_W, rng() * SURF_H
+                    self.particules.append(Particule(px, py, (rng() - .5) * 20, 60 + rng() * 60, .8 + rng() * .8,
+                                                     (255, 120 + int(rng() * 80), 40), 2, 0))
+                self.anneaux.append([sx, sy, 160, 1.5, 1.5, (255, 140, 60)])
+            elif typ == "rallie":              # un fidèle rejoint le chevalier : il s'évanouit en lumière
+                for _ in range(5):
+                    self.particules.append(Particule(sx, sy - 8, (rng() - .5) * 10, -30 - rng() * 20, .6,
+                                                     (255, 230, 140), 1.6, 0))
             elif typ == "prise":
                 col = CAMPS[camp][1]
                 for _ in range(18):
@@ -813,6 +869,13 @@ class Rendu:
                 blit(img, (sx + dx, sy + dy))
             elif typ == 2:
                 rang = rang_force(o.pop)
+                if o.mode == "chevalier":
+                    rang = max(rang, 3)
+                    a = .5 + .5 * math.sin(t * 5 + o.phase)
+                    pygame.draw.ellipse(s, melange((255, 214, 90), (255, 255, 255), a), (sx - 12, sy - 4, 24, 9), 2)
+                    for k in range(3):
+                        ang = t * 3 + k * 2.094
+                        pygame.draw.circle(s, (255, 230, 120), (int(sx + math.cos(ang) * 11), int(sy - 14 + math.sin(ang) * 5)), 1)
                 imgs = self.fideles_img[o.camp][rang]
                 if o.duel is not None:          # combat : on lève l'arme, on frappe
                     k = 4 + int(t * 6 + o.phase) % 2
@@ -860,14 +923,28 @@ class Rendu:
         isoo = lambda a, b, hh: (iso(a, b, hh)[0] - ox, iso(a, b, hh)[1] - oy)
         h = monde.h
         col = (255, 236, 120) if permis else (240, 84, 70)
-        if outil == 1:                                       # séisme : cercle de rayon RAYON_SEISME
+        zones = {1: (RAYON_SEISME, (255, 150, 60)), 3: (2, (130, 190, 90)), 4: (3, (200, 170, 130))}
+        if outil == 7:                                       # armageddon : l'arène au centre
+            outil, i, j = 4, N // 2, N // 2
+            zones[4] = (6, (255, 120, 60))
+        if outil in zones:                                   # sort de zone : cercle du rayon touché
+            rayon, coul = zones[outil]
             pts = []
             for k in range(28):
                 a = k / 28 * 6.283
-                x = clamp(i + math.cos(a) * (RAYON_SEISME + .4), 0, N)
-                y = clamp(j + math.sin(a) * (RAYON_SEISME + .4), 0, N)
+                x = clamp(i + math.cos(a) * (rayon + .4), 0, N)
+                y = clamp(j + math.sin(a) * (rayon + .4), 0, N)
                 pts.append(isoo(x, y, monde.altitude(min(x, N - .01), min(y, N - .01))))
-            pygame.draw.polygon(s, (255, 150, 60) if permis else col, pts, 2)
+            pygame.draw.polygon(s, coul if permis else col, pts, 2)
+        elif outil == 5:                                     # chevalier : épée fantôme
+            x, y = isoo(i, j, h[i][j])
+            pygame.draw.line(s, (236, 236, 250), (x, y - 4), (x, y - 26), 2)
+            pygame.draw.line(s, (236, 192, 70), (x - 5, y - 10), (x + 5, y - 10), 2)
+        elif outil == 6:                                     # déluge : vagues
+            x, y = isoo(i, j, h[i][j])
+            for k in range(3):
+                pts = [(x - 16 + u * 4, y - 8 - k * 6 + math.sin(t * 5 + u + k) * 2) for u in range(9)]
+                pygame.draw.lines(s, (150, 200, 255), False, pts, 2)
         elif outil == 2:                                     # appel : drapeau fantôme
             x, y = isoo(i, j, h[i][j])
             pygame.draw.line(s, col, (x, y), (x, y - 26), 2)

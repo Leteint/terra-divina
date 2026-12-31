@@ -7,10 +7,12 @@ import threading
 import pygame
 
 from .regles import (N, W, H, FPS, MAXH, ZOOM_MIN, ZOOM_MAX, SURF_W, SURF_H, CAMPS, DEPARTS,
-                     POUVOIRS, MODELER, SEISME, APPEL, NIVEAUX, CADENCE_RESEAU, PORT_TCP, clamp)
+                     POUVOIRS, MODELER, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, NIVEAUX,
+                     CADENCE_RESEAU, PORT_TCP, clamp)
 from .monde import Monde
 from .ia import IA
 from .musique import Musique
+from .plateforme import ANDROID, nom_appareil, autoriser_diffusion
 from . import reseau
 from .rendu import Rendu, iso, inverse_iso, MER_PROFONDE, teinte, melange, sprite_habitation, rang_force, RANGS
 from .interface import (panneau, texte, titre_dore, icone_flamme, icone_peuple, icone_maison, icone_pouvoir,
@@ -22,6 +24,18 @@ DESCRIPTIONS = [
     "Clic gauche ou E : élever · clic droit ou A : abaisser · R : aplanir autour",
     "Clic ou Entrée : la terre tremble autour du point visé (détruit les habitations)",
     "Clic ou Entrée : plantez le drapeau — vos fidèles s'y rassemblent et attaquent",
+    "Clic : un marécage sur la zone visée, même chez l'ennemi (il engloutit les fidèles)",
+    "Clic : une montagne surgit sur la zone visée, même hors de votre territoire",
+    "Clic : vos fidèles en route s'unissent en un chevalier qui part raser l'ennemi",
+    "Clic n'importe où : les eaux montent, tout le relief descend d'un niveau",
+    "Clic n'importe où : tous les peuples quittent leurs demeures pour la bataille finale au centre",
+]
+ACTIONS = {SEISME: "seisme", APPEL: "appel", MARAIS: "marais", MONTAGNE: "montagne",
+           CHEVALIER: "chevalier", DELUGE: "deluge", ARMAGEDDON: "armageddon"}   # pouvoir -> nom de l'action (aussi sur le réseau)
+OUTILS_TACTILES = [  # (nom, outil, sens) : barre d'outils du téléphone
+    ("Élever", MODELER, 1), ("Abaisser", MODELER, -1), ("Aplanir", MODELER, 0),
+    ("Séisme", SEISME, 0), ("Appel", APPEL, 0), ("Marécage", MARAIS, 0), ("Montagne", MONTAGNE, 0),
+    ("Chevalier", CHEVALIER, 0), ("Déluge", DELUGE, 0), ("Armageddon", ARMAGEDDON, 0),
 ]
 DIRECTIONS = {   # touche -> déplacement à l'écran (dx, dy)
     pygame.K_LEFT: (-1, 0), pygame.K_q: (-1, 0), pygame.K_RIGHT: (1, 0), pygame.K_d: (1, 0),
@@ -82,21 +96,24 @@ class Compositeur:
 
 # ====================================================================== partie
 class Partie:
-    """mode : "solo" (contre l'IA), "bac" (bac à sable), "hote", "client" ou "demo" (fond du menu)."""
+    """mode : "solo" (contre l'IA), "bac" (bac à sable), "hote" (joue les bleus face à un joueur du réseau),
+    "serveur" (ne joue pas : deux joueurs du réseau s'affrontent), "client" ou "demo" (fond du menu)."""
 
-    def __init__(self, app, mode, niveau_ia="normal", connexion=None, hote=None):
+    def __init__(self, app, mode, niveau_ia="normal", connexion=None, hote=None, camp=None):
         self.app = app
         self.mode = mode
         self.niveau_ia = niveau_ia
         self.connexion = connexion
         self.hote = hote
-        self.camp = 1 if mode == "client" else 0
+        self.camp = camp if camp is not None else (1 if mode == "client" else 0)
+        self.liens = list(hote.liens) if hote is not None else []      # (camp, connexion) des joueurs distants
         self.rendu = Rendu()
         self.compositeur = Compositeur()
         self.cam = Camera()
         self.outil = MODELER
         self.pause = False
         self.aide = mode in ("solo", "bac", "hote", "client")
+        self.spectateur = mode == "serveur"
         self.t_aide = 14.0
         self.territoire = True
         self.messages = []
@@ -117,6 +134,10 @@ class Partie:
         self.t_act = 0.0                    # répétition des actions maintenues (E, A, R)
         self.t_n = -9.0                     # N doit être pressée deux fois
         self.i_maison = 0
+        self.outil_t = 0                    # outil choisi dans la barre tactile
+        self.doigts = {}                    # id -> [x, y, x0, y0, t0, bougé, interface]
+        self.pincement = None               # (distance initiale, zoom initial)
+        self.t_tenu = 0.0
         self.nouvelle_partie()
 
     # ------------------------------------------------------------ mise en place
@@ -129,6 +150,9 @@ class Partie:
         self.ias = []
         if self.mode == "solo":
             self.ias = [IA(self.monde, 1, self.niveau_ia)]
+        elif self.mode == "serveur":           # un joueur parti est remplacé par l'ordinateur
+            presents = {c for c, _ in self.liens}
+            self.ias = [IA(self.monde, c, "normal") for c in (0, 1) if c not in presents]
         elif self.mode == "demo":
             self.ias = [IA(self.monde, 0, "difficile"), IA(self.monde, 1, "difficile")]
             for ia in self.ias:
@@ -142,7 +166,7 @@ class Partie:
         self.cam.centrer(*iso(fx * N, fy * N, 3))
         self.version_envoyee = -1
         self.kc = (int(fx * N), int(fy * N))
-        if self.mode in ("solo", "hote", "client"):
+        if self.mode in ("solo", "hote", "client", "serveur"):
             self.dire("Deux îles : élevez la terre dans la mer pour jeter un pont vers l'ennemi", OR, 9)
 
     def dire(self, txt, col=OR, duree=3.5):
@@ -160,9 +184,15 @@ class Partie:
             return m.appel(camp, i, j)
         if typ == "aplanir":
             return m.aplanir(camp, i, j)
+        if typ in ("marais", "montagne", "chevalier", "deluge", "armageddon"):
+            return {"marais": m.marecage, "montagne": m.montagne, "chevalier": m.chevalier,
+                    "deluge": m.deluge, "armageddon": m.armageddon_}[typ](camp, i, j)
         return None
 
     def executer(self, typ, i, j, d=0):
+        if self.spectateur:
+            self.dire("Ce PC sert la partie : il ne joue pas", GRIS, 1.5)
+            return
         if self.mode == "client":
             if self.connexion and self.connexion.vivante:
                 self.connexion.envoyer({"t": typ, "i": i, "j": j, "d": d})
@@ -202,6 +232,15 @@ class Partie:
         return best
 
     # ------------------------------------------------------------ zones d'interface
+    def rect_outil(self, k):
+        return pygame.Rect(12 + k * 92, H - 100, 84, 88)
+
+    def rect_menu(self):
+        return pygame.Rect(W - 78, 64, 66, 50)
+
+    def rects_pause(self):
+        return pygame.Rect(W // 2 - 170, H // 2 + 10, 340, 60), pygame.Rect(W // 2 - 170, H // 2 + 86, 340, 60)
+
     def rect_pouvoir(self, k):
         return pygame.Rect(14 + k * 78, H - 86, 70, 70)
 
@@ -209,7 +248,7 @@ class Partie:
         return pygame.Rect(W - 252, H - 150, 240, 138)
 
     def clic_interface(self, pos, bouton):
-        for k in range(3):
+        for k in range(len(POUVOIRS)):
             if self.rect_pouvoir(k).collidepoint(pos):
                 self.outil = k
                 return True
@@ -230,15 +269,19 @@ class Partie:
             self.executer("agir", s[0], s[1], 1 if bouton == 1 else -1)
         elif bouton == 3:
             self.outil = MODELER
-        elif self.outil == SEISME:
-            self.executer("seisme", s[0], s[1])
-            self.outil = MODELER
-        elif self.outil == APPEL:
-            self.executer("appel", s[0], s[1])
+        else:
+            self.executer(ACTIONS[self.outil], s[0], s[1])
             self.outil = MODELER
 
     # ------------------------------------------------------------ événements
     def evenement(self, e):
+        if e.type in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
+            self.app.tactile = True
+            self.doigt(e)
+            return
+        if getattr(e, "touch", False) and e.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP,
+                                                    pygame.MOUSEMOTION, pygame.MOUSEWHEEL):
+            return                          # clic simulé par Android à partir d'un doigt : déjà traité
         if e.type == pygame.KEYDOWN:
             k = e.key
             sc = getattr(e, "scancode", 0)
@@ -255,6 +298,9 @@ class Partie:
             if k == pygame.K_TAB:
                 self.passer_clavier()
                 self.maison_suivante(-1 if e.mod & pygame.KMOD_SHIFT else 1)
+                return
+            if k == pygame.K_ESCAPE and self.app.tactile and self.mode != "client" and self.monde.gagnant is None:
+                self.pause = not self.pause     # bouton « retour » du téléphone : pause (on quitte depuis la pause)
                 return
             if k == pygame.K_ESCAPE:
                 if self.outil != MODELER:
@@ -291,6 +337,16 @@ class Partie:
                 self.outil = SEISME
             elif sc in (pygame.KSCAN_3, pygame.KSCAN_KP_3) or k == pygame.K_KP3:
                 self.outil = APPEL
+            elif sc in (pygame.KSCAN_4, pygame.KSCAN_KP_4) or k == pygame.K_KP4:
+                self.outil = MARAIS
+            elif sc in (pygame.KSCAN_5, pygame.KSCAN_KP_5) or k == pygame.K_KP5:
+                self.outil = MONTAGNE
+            elif sc in (pygame.KSCAN_6, pygame.KSCAN_KP_6) or k == pygame.K_KP6:
+                self.outil = CHEVALIER
+            elif sc in (pygame.KSCAN_7, pygame.KSCAN_KP_7) or k == pygame.K_KP7:
+                self.outil = DELUGE
+            elif sc in (pygame.KSCAN_8, pygame.KSCAN_KP_8) or k == pygame.K_KP8:
+                self.outil = ARMAGEDDON
             elif k in (pygame.K_PLUS, pygame.K_KP_PLUS, pygame.K_EQUALS, pygame.K_PAGEUP):
                 self.cam.zoomer(1.25)
             elif k in (pygame.K_MINUS, pygame.K_KP_MINUS, pygame.K_PAGEDOWN):
@@ -312,6 +368,110 @@ class Partie:
                 self.clavier = False
                 self.action_souris(e.button, e.pos)
                 self.repete = .35
+
+    # ------------------------------------------------------------ jeu au doigt
+    def doigt(self, e):
+        x, y = e.x * W, e.y * H
+        d = self.doigts
+        if e.type == pygame.FINGERDOWN:
+            interface = self.toucher_interface((x, y))
+            d[e.finger_id] = [x, y, x, y, self.t, False, interface]
+            if len(d) == 2:
+                (ax, ay, *_), (bx, by, *_) = d.values()
+                self.pincement = (max(20.0, math.hypot(ax - bx, ay - by)), self.cam.zoom, (ax + bx) / 2, (ay + by) / 2)
+                for v in d.values():
+                    v[5] = True             # un geste à deux doigts n'est jamais un toucher
+            self.t_tenu = .38
+        elif e.type == pygame.FINGERMOTION:
+            v = d.get(e.finger_id)
+            if v is None:
+                return
+            px, py = v[0], v[1]
+            v[0], v[1] = x, y
+            if len(d) >= 2 and self.pincement:
+                (ax, ay, *_), (bx, by, *_) = list(d.values())[:2]
+                dist0, z0, mx0, my0 = self.pincement
+                mx, my = (ax + bx) / 2, (ay + by) / 2
+                self.cam.zoomer(z0 * math.hypot(ax - bx, ay - by) / dist0 / self.cam.zoom, mx, my)
+                self.cam.x -= (mx - mx0) / self.cam.zoom
+                self.cam.y -= (my - my0) / self.cam.zoom
+                self.pincement = (dist0, z0, mx, my)
+                self.cam.borner()
+            elif not v[6]:
+                if math.hypot(x - v[2], y - v[3]) > 16:
+                    v[5] = True
+                if v[5]:                    # glisser : déplacer la vue
+                    self.cam.x -= (x - px) / self.cam.zoom
+                    self.cam.y -= (y - py) / self.cam.zoom
+                    self.cam.borner()
+        else:
+            v = d.pop(e.finger_id, None)
+            if len(d) < 2:
+                self.pincement = None
+            if v is None or v[6] or v[5]:
+                return
+            if self.monde.gagnant is not None:
+                if self.t_fin > 1 and self.mode != "client":
+                    self.nouvelle_partie()
+                return
+            if self.t - v[4] < .38:         # un toucher bref : on agit une fois
+                self.action_tactile((x, y))
+
+    def toucher_interface(self, pos):
+        """Toucher sur l'interface (barre d'outils, menu, mini-carte, pause). True si consommé."""
+        if self.pause and self.mode != "client":
+            r1, r2 = self.rects_pause()
+            if r1.collidepoint(pos):
+                self.pause = False
+            elif r2.collidepoint(pos):
+                self.quitter()
+            return True
+        if self.rect_menu().collidepoint(pos):
+            if self.mode == "client":
+                self.quitter()
+            else:
+                self.pause = True
+            return True
+        for k in range(len(OUTILS_TACTILES)):
+            if self.rect_outil(k).collidepoint(pos):
+                self.outil_t = k
+                self.outil = OUTILS_TACTILES[k][1]
+                return True
+        r = self.rect_mini()
+        if r.collidepoint(pos):
+            kk = (r.w - 10) / SURF_W
+            self.cam.centrer((pos[0] - r.x - 5) / kk, (pos[1] - r.y - 5) / kk)
+            return True
+        return pos[1] < 64
+
+    def action_tactile(self, pos):
+        if self.perdu or self.attente_etat:
+            return
+        s = self.sommet_sous(*pos)
+        if s is None:
+            return
+        self.kc = s
+        nom, outil, sens = OUTILS_TACTILES[self.outil_t]
+        if outil == MODELER:
+            if sens:
+                self.executer("agir", s[0], s[1], sens)
+            else:
+                self.executer("aplanir", s[0], s[1])
+        else:
+            self.executer(ACTIONS[outil], s[0], s[1])
+            self.outil_t, self.outil = 0, MODELER
+
+    def tactile_maj(self, dt):
+        """Doigt posé sans bouger : l'outil de modelage se répète."""
+        if len(self.doigts) != 1:
+            return
+        v = next(iter(self.doigts.values()))
+        if v[5] or v[6] or OUTILS_TACTILES[self.outil_t][1] != MODELER:
+            return
+        self.t_tenu -= dt
+        if self.t_tenu <= 0:
+            self.action_tactile((v[0], v[1]))
+            self.t_tenu = .15
 
     # ------------------------------------------------------------ jeu au clavier
     def passer_clavier(self):
@@ -356,11 +516,8 @@ class Partie:
         elif k == pygame.K_e or self.outil == MODELER:
             self.outil = MODELER
             self.executer("agir", i, j, 1)
-        elif self.outil == SEISME:
-            self.executer("seisme", i, j)
-            self.outil = MODELER
-        elif self.outil == APPEL:
-            self.executer("appel", i, j)
+        else:
+            self.executer(ACTIONS[self.outil], i, j)
             self.outil = MODELER
 
     def maison_suivante(self, sens):
@@ -409,7 +566,14 @@ class Partie:
 
     def fidele_sous(self):
         """Fidèle sous la souris ou sous le curseur clavier (pour sa jauge de force)."""
-        if self.clavier and self.kc:
+        if self.app.tactile:
+            if len(self.doigts) != 1:
+                return None
+            v = next(iter(self.doigts.values()))
+            if v[6]:
+                return None
+            mx, my = v[0], v[1]
+        elif self.clavier and self.kc:
             i, j = self.kc
             px, py = iso(i, j, self.monde.h[i][j])
             mx, my = (px - self.cam.x) * self.cam.zoom, (py - self.cam.y) * self.cam.zoom
@@ -431,6 +595,8 @@ class Partie:
 
     def point_vise(self):
         """Sommet visé : curseur clavier ou souris (None si la souris est sur l'interface)."""
+        if self.app.tactile:
+            return self.kc if self.doigts else None
         if self.clavier:
             return self.kc
         pos = pygame.mouse.get_pos()
@@ -441,33 +607,39 @@ class Partie:
     def quitter(self):
         if self.connexion:
             self.connexion.fermer()
+        for _, c in self.liens:
+            c.fermer()
         if self.hote:
             self.hote.fermer()
         self.app.aller(Menu(self.app))
 
     # ------------------------------------------------------------ réseau
     def reseau_hote(self, dt):
-        c = self.connexion
-        if c is None:
+        if not self.liens:
             return
-        for msg in c.recus():
-            t = msg.get("t")
-            if t in ("agir", "seisme", "appel", "aplanir"):
-                try:
-                    i, j, d = int(msg.get("i", -1)), int(msg.get("j", -1)), int(msg.get("d", 0))
-                except (TypeError, ValueError):
-                    continue
-                if 0 <= i <= N and 0 <= j <= N:
-                    err = self.appliquer(1, t, i, j, d)
-                    if err:
-                        c.envoyer({"t": "msg", "texte": err})
-            elif t == "pause":
-                self.pause = not self.pause
-        if not c.vivante:
-            self.connexion = None
-            self.ias = [IA(self.monde, 1, "normal")]
-            self.mode = "solo"
-            self.dire("Le second joueur est parti : l'ordinateur prend sa place", ROUGE_ERREUR, 6)
+        for camp, c in list(self.liens):
+            for msg in c.recus():
+                t = msg.get("t")
+                if t in ("agir", "aplanir") or t in ACTIONS.values():
+                    try:
+                        i, j, d = int(msg.get("i", -1)), int(msg.get("j", -1)), int(msg.get("d", 0))
+                    except (TypeError, ValueError):
+                        continue
+                    if 0 <= i <= N and 0 <= j <= N:
+                        err = self.appliquer(camp, t, i, j, d)
+                        if err:
+                            c.envoyer({"t": "msg", "texte": err})
+                elif t == "pause":
+                    self.pause = not self.pause
+            if not c.vivante:               # un joueur est parti : l'ordinateur prend sa place
+                self.liens.remove((camp, c))
+                self.ias.append(IA(self.monde, camp, "normal"))
+                nom = CAMPS[camp][0].lower()
+                self.dire(f"Le joueur {nom} est parti : l'ordinateur prend sa place", ROUGE_ERREUR, 6)
+                if self.mode == "hote":
+                    self.mode = "solo"
+                    self.connexion = None
+        if not self.liens:
             return
         self.t_reseau -= dt
         if self.t_reseau <= 0:
@@ -478,7 +650,8 @@ class Partie:
             e.update(t="etat", eff=[[a, round(x, 2), round(y, 2), c_] for a, x, y, c_ in self.tampon_eff[-80:]],
                      evt=self.tampon_evt[-10:], pause=self.pause)
             self.tampon_eff, self.tampon_evt = [], []
-            c.envoyer(e)
+            for _, c in self.liens:
+                c.envoyer(e)
 
     def reseau_client(self, dt):
         c = self.connexion
@@ -518,7 +691,7 @@ class Partie:
             self.annoncer(camp, str(txt)[:80])
         if self.attente_etat:
             self.attente_etat = False
-            self.cam.centrer(*iso(DEPARTS[1][0] * N, DEPARTS[1][1] * N, 3))
+            self.cam.centrer(*iso(DEPARTS[self.camp][0] * N, DEPARTS[self.camp][1] * N, 3))
 
     def positions_affichees(self):
         if self.mode != "client":
@@ -545,10 +718,11 @@ class Partie:
         else:
             self.camera_clavier(dt)
             self.clavier_maj(dt)
+            self.tactile_maj(dt)
         b = pygame.mouse.get_pressed()
         if self.mode != "demo" and not self.clavier and self.outil == MODELER and (b[0] or b[2]):
             pos = pygame.mouse.get_pos()
-            if not any(self.rect_pouvoir(k).collidepoint(pos) for k in range(3)) and not self.rect_mini().collidepoint(pos):
+            if not any(self.rect_pouvoir(k).collidepoint(pos) for k in range(len(POUVOIRS))) and not self.rect_mini().collidepoint(pos):
                 self.repete -= dt
                 if self.repete <= 0:
                     self.action_souris(1 if b[0] else 3, pos)
@@ -564,7 +738,7 @@ class Partie:
             self.rendu.ajouter_effets(self.monde, eff)
             for camp, txt in evt:
                 self.annoncer(camp, txt)
-            if self.mode == "hote":
+            if self.mode in ("hote", "serveur"):
                 self.tampon_eff += eff
                 self.tampon_evt += evt
                 self.reseau_hote(dt)
@@ -620,7 +794,10 @@ class Partie:
     def survol_interface(self, pos):
         if pos[1] < 64:
             return True
-        return any(self.rect_pouvoir(k).collidepoint(pos) for k in range(3)) or self.rect_mini().collidepoint(pos)
+        if self.app.tactile:
+            return (any(self.rect_outil(k).collidepoint(pos) for k in range(len(OUTILS_TACTILES))) or self.rect_mini().collidepoint(pos)
+                    or self.rect_menu().collidepoint(pos))
+        return any(self.rect_pouvoir(k).collidepoint(pos) for k in range(len(POUVOIRS))) or self.rect_mini().collidepoint(pos)
 
     def dessiner(self, ecran):
         self.dessiner_monde(ecran)
@@ -641,16 +818,17 @@ class Partie:
         nom = "Bac à sable" if not duel else f"Dieu {CAMPS[c][0].lower()}"
         texte(ecran, nom, (56, 14), 15, TEXTE, gras=True)
         texte(ecran, {"solo": f"contre l'ordinateur ({self.niveau_ia})", "hote": "réseau local (hôte)",
-                      "client": "réseau local", "bac": "aucun adversaire"}.get(self.mode, ""), (56, 33), 12, GRIS)
+                      "client": "réseau local", "bac": "aucun adversaire",
+                      "serveur": "serveur : ce PC regarde la partie"}.get(self.mode, ""), (56, 33), 12, GRIS)
         x = 250
         icone_flamme(ecran, x, 30, 1.2, self.t)
         texte(ecran, f"{m.foi[c]:.0f}", (x + 14, 13), 20, (255, 226, 150), gras=True)
         barre = pygame.Rect(x + 14, 39, 130, 6)
         pygame.draw.rect(ecran, (30, 30, 40), barre, border_radius=3)
-        k = clamp(m.foi[c] / 300, 0, 1)
+        k = clamp(m.foi[c] / 500, 0, 1)
         pygame.draw.rect(ecran, (236, 150, 50), (barre.x, barre.y, int(barre.w * k), barre.h), border_radius=3)
-        for cout in (POUVOIRS[APPEL][1], POUVOIRS[SEISME][1]):
-            xx = barre.x + int(barre.w * cout / 300)
+        for _, cout, _ in POUVOIRS[1:]:
+            xx = barre.x + int(barre.w * cout / 500)
             pygame.draw.line(ecran, (255, 255, 255), (xx, barre.y - 2), (xx, barre.bottom + 1), 1)
         pop, nh, nf = m.stats(c)
         x = 430
@@ -675,8 +853,10 @@ class Partie:
         texte(ecran, f"{mm:02d}:{ss:02d}", (W - 22, 13), 16, TEXTE, gras=True, droite=True)
         texte(ecran, f"zoom {self.cam.zoom * 100:.0f} %", (W - 22, 34), 12, GRIS, droite=True)
         # ---- pouvoirs
-        souris = pygame.mouse.get_pos()
-        for k, (nom_p, cout, touche) in enumerate(POUVOIRS):
+        souris = pygame.mouse.get_pos() if not self.app.tactile else (-99, -99)
+        if self.app.tactile:
+            self.barre_tactile(ecran)
+        for k, (nom_p, cout, touche) in enumerate(POUVOIRS if not self.app.tactile else ()):
             r = self.rect_pouvoir(k)
             dispo = m.foi[c] >= max(cout, 1)
             choisi = self.outil == k
@@ -747,19 +927,76 @@ class Partie:
         if self.aide:
             self.panneau_aide(ecran)
         if self.pause:
-            texte(ecran, "PAUSE", (W // 2, H // 2 - 40), 48, OR, serif=True, centre=True)
+            texte(ecran, "PAUSE", (W // 2, H // 2 - 70), 48, OR, serif=True, centre=True)
+            if self.app.tactile and self.mode != "client":
+                for r, txt in zip(self.rects_pause(), ("Reprendre", "Quitter la partie")):
+                    panneau(ecran, r, 235, OR, 12)
+                    texte(ecran, txt, (r.centerx, r.centery - 12), 22, (255, 236, 170), gras=True, centre=True)
         if self.attente_etat:
             texte(ecran, "Connexion à l'hôte…", (W // 2, H // 2), 28, OR, serif=True, centre=True)
         if m.gagnant is not None:
             self.ecran_fin(ecran)
 
+    def barre_tactile(self, ecran):
+        m, c = self.monde, self.camp
+        for k, (nom, outil, sens) in enumerate(OUTILS_TACTILES):
+            r = self.rect_outil(k)
+            cout = POUVOIRS[outil][1]
+            dispo = m.foi[c] >= max(cout, 1)
+            choisi = self.outil_t == k
+            panneau(ecran, r, 220, OR if choisi else OR_SOMBRE, 12, (60, 46, 24) if choisi else (16, 20, 34))
+            if choisi:
+                pygame.draw.rect(ecran, OR, r.inflate(4, 4), 3, border_radius=14)
+            cx, cy = r.centerx, r.centery - 8
+            col = (255, 236, 160) if dispo else GRIS
+            if outil != MODELER:
+                icone_pouvoir(ecran, outil, (cx, cy), dispo)
+            elif sens > 0:
+                pygame.draw.polygon(ecran, (110, 170, 80), [(cx - 22, cy + 14), (cx, cy - 4), (cx + 22, cy + 14)])
+                pygame.draw.polygon(ecran, col, [(cx - 9, cy - 4), (cx, cy - 18), (cx + 9, cy - 4)])
+                pygame.draw.rect(ecran, col, (cx - 3, cy - 5, 6, 8))
+            elif sens < 0:
+                pygame.draw.polygon(ecran, (110, 170, 80), [(cx - 22, cy + 14), (cx, cy + 2), (cx + 22, cy + 14)])
+                pygame.draw.polygon(ecran, col, [(cx - 9, cy - 8), (cx, cy + 4), (cx + 9, cy - 8)])
+                pygame.draw.rect(ecran, col, (cx - 3, cy - 17, 6, 9))
+            else:
+                pygame.draw.polygon(ecran, (110, 170, 80), [(cx - 24, cy + 12), (cx - 14, cy + 2), (cx + 14, cy + 2), (cx + 24, cy + 12)])
+                pygame.draw.line(ecran, col, (cx - 16, cy - 6), (cx + 16, cy - 6), 3)
+                pygame.draw.polygon(ecran, col, [(cx - 18, cy - 6), (cx - 12, cy - 11), (cx - 12, cy - 1)])
+                pygame.draw.polygon(ecran, col, [(cx + 18, cy - 6), (cx + 12, cy - 11), (cx + 12, cy - 1)])
+            texte(ecran, nom, (r.centerx, r.bottom - 34), 14 if len(nom) <= 9 else 12, col, gras=True, centre=True)
+            texte(ecran, str(cout) if cout else "", (r.centerx, r.bottom - 17), 12, col, centre=True)
+        r = self.rect_menu()
+        panneau(ecran, r, 220, OR_SOMBRE, 12)
+        if self.mode == "client":
+            texte(ecran, "Quitter", (r.centerx, r.centery - 9), 14, OR, gras=True, centre=True)
+        else:
+            for dx in (-7, 5):
+                pygame.draw.rect(ecran, OR, (r.centerx + dx, r.centery - 12, 6, 24), border_radius=2)
+
     def panneau_aide(self, ecran):
+        if self.app.tactile:
+            lignes = [
+                ("Toucher", "applique l'outil choisi en bas (maintenir : répéter)"),
+                ("Glisser", "déplace la vue · deux doigts : zoom"),
+                ("Outils", "élever, abaisser, aplanir, puis les 7 sorts"),
+                ("But", "aplanissez : vos fidèles bâtissent plus grand"),
+                ("", "élevez la terre dans la mer pour atteindre l'ennemi"),
+                ("", "faites disparaître le peuple adverse pour gagner"),
+                ("", "cette aide disparaît toute seule"),
+            ]
+            r = pygame.Rect(W - 520, 122, 508, 22 + 24 * len(lignes))
+            panneau(ecran, r, 200)
+            for n, (a, b) in enumerate(lignes):
+                texte(ecran, a, (r.x + 12, r.y + 10 + 24 * n), 15, OR, gras=True)
+                texte(ecran, b, (r.x + 98, r.y + 10 + 24 * n), 15, TEXTE)
+            return
         lignes = [
             ("Clavier", "flèches / ZQSD : curseur (Maj : plus vite)"),
             ("", "E : élever · A : abaisser · R : aplanir autour"),
             ("", "Tab : vos habitations · Entrée : lancer le pouvoir"),
             ("Souris", "clic gauche : élever · clic droit : abaisser"),
-            ("Pouvoirs", "touches 1, 2, 3 ou clic sur les boutons en bas"),
+            ("Pouvoirs", "touches 1 à 8 ou clic sur les boutons en bas"),
             ("Zoom", "molette ou + / -   ·   Origine : 100 %"),
             ("Divers", "Espace : pause · T : territoire · M : musique"),
             ("", "F11 : plein écran · N N : nouvelle île · Échap : menu"),
@@ -844,6 +1081,10 @@ class Menu:
             self.ecouteur = None
         self.page, self.message = page, message
         self.sel = 0 if self.sel is not None else None
+        if page == "rejoindre":
+            pygame.key.start_text_input()
+        else:
+            pygame.key.stop_text_input()
         self.construire()
 
     def construire(self):
@@ -865,12 +1106,14 @@ class Menu:
             bouton(3, "Retour", lambda: self.aller("principal"))
         elif self.page == "reseau":
             bouton(0, "Héberger une partie", self.heberger, "vous jouez les bleus")
-            bouton(1, "Rejoindre une partie", lambda: self.aller("rejoindre"), "vous jouez les rouges")
-            bouton(2, "Retour", lambda: self.aller("principal"))
+            bouton(1, "Rejoindre une partie", lambda: self.aller("rejoindre"), "un PC ou un téléphone qui héberge")
+            bouton(2, "Serveur pour deux joueurs", lambda: self.heberger(2), "ce PC ne joue pas : deux téléphones s'affrontent")
+            bouton(3, "Retour", lambda: self.aller("principal"))
         elif self.page == "heberger":
             bouton(3, "Annuler", lambda: self.aller("reseau"))
         elif self.page == "rejoindre":
             if self.ecouteur is None:
+                autoriser_diffusion()
                 self.ecouteur = reseau.Ecouteur()
             if self.saisie is None:
                 self.saisie = Saisie((cx - 190, y0 + 230, 260, 44), "192.168.1.")
@@ -881,9 +1124,10 @@ class Menu:
             b.append(Bouton((cx - 190, y0 + 300, 380, 50), "Retour", lambda: self.aller("reseau"), 18))
         self.boutons = b
 
-    def heberger(self):
+    def heberger(self, places=1):
         try:
-            self.hote = reseau.Hote(f"Partie de {socket.gethostname()}"[:40])
+            nom = f"Partie de {nom_appareil()}" if places == 1 else f"Serveur {nom_appareil()}"
+            self.hote = reseau.Hote(nom[:28], places=places)
         except OSError as e:
             self.aller("reseau", f"Impossible d'ouvrir le port {PORT_TCP} : {e.strerror or e}")
             return
@@ -946,9 +1190,12 @@ class Menu:
         souris = pygame.mouse.get_pos() if self.sel is None else (-9, -9)
         for n, b in enumerate(self.boutons):
             b.maj(dt, b.rect.center if n == self.sel else souris)
-        if self.page == "heberger" and self.hote and self.hote.connexion:
+        if self.page == "heberger" and self.hote and self.hote.complet():
             hote, self.hote = self.hote, None
-            self.app.aller(Partie(self.app, "hote", connexion=hote.connexion, hote=hote))
+            if hote.places == 1:
+                self.app.aller(Partie(self.app, "hote", connexion=hote.connexion, hote=hote))
+            else:
+                self.app.aller(Partie(self.app, "serveur", hote=hote))
             return
         if self.page == "rejoindre":
             self.t_liste -= dt
@@ -966,11 +1213,12 @@ class Menu:
             res = self.essai[1]
             self.essai = None
             if "ok" in res:
-                conn, _ = res["ok"]
+                conn, rep = res["ok"]
                 if self.ecouteur:
                     self.ecouteur.fermer()
                     self.ecouteur = None
-                self.app.aller(Partie(self.app, "client", connexion=conn))
+                camp = rep.get("camp", 1)
+                self.app.aller(Partie(self.app, "client", connexion=conn, camp=1 if camp not in (0, 1) else camp))
             else:
                 self.message = "Échec : " + res.get("err", "inconnu")
 
@@ -992,9 +1240,16 @@ class Menu:
         if self.page == "heberger":
             pts = "." * (1 + int(self.t * 2) % 3)
             panneau(ecran, pygame.Rect(W // 2 - 300, 290, 600, 180), 210)
-            texte(ecran, f"En attente d'un second joueur{pts}", (W // 2, 310), 22, OR, gras=True, centre=True)
-            texte(ecran, f"Adresse de ce PC : {reseau.adresse_locale()}", (W // 2, 352), 18, TEXTE, centre=True)
-            texte(ecran, "Sur l'autre PC : Partie en réseau local → Rejoindre une partie.", (W // 2, 390), 15, GRIS, centre=True)
+            serveur = self.hote is not None and self.hote.places == 2
+            if serveur:
+                titre = f"Serveur : {len(self.hote.liens)}/2 joueurs connectés{pts}"
+                aide = "Sur chaque téléphone ou PC : Partie en réseau local → Rejoindre une partie."
+            else:
+                titre = f"En attente d'un second joueur{pts}"
+                aide = "Sur l'autre appareil : Partie en réseau local → Rejoindre une partie."
+            texte(ecran, titre, (W // 2, 310), 22, OR, gras=True, centre=True)
+            texte(ecran, f"Adresse de cet appareil : {reseau.adresse_locale()}", (W // 2, 352), 18, TEXTE, centre=True)
+            texte(ecran, aide, (W // 2, 390), 15, GRIS, centre=True)
             texte(ecran, "La partie y apparaît toute seule (sinon, saisir l'adresse ci-dessus).", (W // 2, 414), 15, GRIS, centre=True)
         if self.page == "rejoindre":
             if not self.parties:
@@ -1018,18 +1273,20 @@ class Application:
         if ecran is None:
             pygame.init()
             pygame.display.set_caption("Terra Divina")
-            ecran = pygame.display.set_mode((W, H), pygame.SCALED | pygame.RESIZABLE)
+            ecran = pygame.display.set_mode((W, H), (pygame.SCALED | pygame.FULLSCREEN) if ANDROID
+                                            else (pygame.SCALED | pygame.RESIZABLE))
             try:
                 icone = sprite_habitation(4, 0)
                 pygame.display.set_icon(icone.subsurface(icone.get_bounding_rect()))
             except pygame.error:
                 pass
         pygame.key.set_repeat()
-        pygame.key.start_text_input()
+        pygame.key.stop_text_input()        # le clavier virtuel n'apparaît que pour saisir une adresse
+        self.tactile = ANDROID
         self.ecran = ecran
         self.demo = None
         self.actif = True
-        self.defilement_bord = True     # défilement quand la souris touche le bord de l'écran
+        self.defilement_bord = not ANDROID  # défilement quand la souris touche le bord de l'écran
         self.musique = Musique()
         self.scene = None
         self.scene = Menu(self)
@@ -1045,6 +1302,8 @@ class Application:
         while self.actif:
             dt = min(horloge.tick(FPS) / 1000, .05)
             for e in pygame.event.get():
+                if e.type == pygame.KEYDOWN and e.key == pygame.K_AC_BACK:
+                    e = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, scancode=0, mod=0, unicode="")
                 if e.type == pygame.QUIT:
                     self.actif = False
                 elif e.type == pygame.KEYDOWN and e.key == pygame.K_m and \

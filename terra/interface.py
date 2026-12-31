@@ -110,6 +110,38 @@ def icone_pouvoir(s, k, centre, actif=True):
         pygame.draw.lines(s, g((40, 26, 20)), False, [(x - 3, y - 2), (x + 3, y + 3), (x - 2, y + 6), (x + 2, y + 11)], 2)
         for dx in (-13, 13):
             pygame.draw.lines(s, g((255, 214, 120)), False, [(x + dx, y - 14), (x + dx * .6, y - 8), (x + dx, y - 6)], 2)
+    elif k == 3:                                # marécage : vase, flaques et roseaux
+        pygame.draw.ellipse(s, g((70, 86, 48)), (x - 18, y - 2, 36, 16))
+        pygame.draw.ellipse(s, g((70, 110, 104)), (x - 10, y + 2, 14, 6))
+        pygame.draw.ellipse(s, g((70, 110, 104)), (x + 4, y + 6, 9, 4))
+        for dx, hh in ((-12, 16), (-7, 20), (9, 18), (14, 13)):
+            pygame.draw.line(s, g((120, 140, 60)), (x + dx, y + 4), (x + dx - 1, y + 4 - hh), 2)
+            pygame.draw.rect(s, g((110, 74, 44)), (x + dx - 2, y + 2 - hh, 3, 5))
+    elif k == 4:                                # montagne : pic enneigé qui surgit
+        pygame.draw.polygon(s, g((128, 118, 108)), [(x - 18, y + 12), (x - 2, y - 14), (x + 6, y - 2), (x + 10, y - 8), (x + 19, y + 12)])
+        pygame.draw.polygon(s, g((96, 88, 82)), [(x - 2, y - 14), (x + 6, y - 2), (x + 2, y + 12), (x - 6, y + 12)])
+        pygame.draw.polygon(s, g((244, 244, 250)), [(x - 7, y - 6), (x - 2, y - 14), (x + 3, y - 7)])
+        pygame.draw.line(s, g((255, 230, 120)), (x - 16, y + 15), (x + 16, y + 15), 2)
+    elif k == 5:                                # chevalier : heaume et épée
+        pygame.draw.line(s, g((230, 232, 240)), (x + 10, y + 14), (x + 10, y - 16), 3)
+        pygame.draw.line(s, g((236, 192, 70)), (x + 5, y + 8), (x + 15, y + 8), 3)
+        pygame.draw.rect(s, g((180, 184, 196)), (x - 16, y - 12, 20, 22), border_radius=6)
+        pygame.draw.line(s, g((40, 40, 50)), (x - 12, y - 3), (x, y - 3), 2)
+        pygame.draw.line(s, g((236, 192, 70)), (x - 6, y - 12), (x - 6, y - 18), 3)
+    elif k == 6:                                # déluge : nuée et vagues
+        pygame.draw.circle(s, g((150, 160, 180)), (x - 6, y - 10), 8)
+        pygame.draw.circle(s, g((170, 180, 200)), (x + 5, y - 11), 9)
+        for dx in (-10, -2, 6, 14):
+            pygame.draw.line(s, g((150, 200, 255)), (x + dx - 4, y - 2), (x + dx - 7, y + 4), 2)
+        for k2 in range(2):
+            pts = [(x - 18 + u * 4.5, y + 9 + k2 * 6 + math.sin(u * 1.4 + k2) * 2) for u in range(9)]
+            pygame.draw.lines(s, g((90, 160, 230)), False, pts, 2)
+    elif k == 7:                                # armageddon : épées croisées sur un ciel de feu
+        pygame.draw.circle(s, g((150, 40, 30)), (x, y), 17)
+        pygame.draw.circle(s, g((230, 110, 40)), (x, y), 17, 2)
+        for sens in (-1, 1):
+            pygame.draw.line(s, g((236, 236, 246)), (x - 12 * sens, y + 12), (x + 11 * sens, y - 12), 3)
+            pygame.draw.line(s, g((236, 192, 70)), (x - 9 * sens - 4, y + 5), (x - 9 * sens + 4, y + 11), 3)
     else:                                       # appel : drapeau
         pygame.draw.line(s, g((120, 90, 60)), (x - 8, y + 14), (x - 8, y - 15), 3)
         pygame.draw.polygon(s, g((236, 196, 92)), [(x - 7, y - 15), (x + 14, y - 10), (x + 10, y - 4), (x - 7, y - 1)])

@@ -81,6 +81,35 @@ def test_sans_ecran(dossier):
         time.sleep(1 / 120)
     print("après départ du client, l'hôte passe en mode :", ph.mode)
     hote.fermer()
+    # serveur pour deux joueurs : deux clients, chacun son camp
+    srv = reseau.Hote("Serveur test", port=47892, annoncer=False, places=2)
+    ca, ra = reseau.rejoindre("127.0.0.1", 47892)
+    cb, rb = reseau.rejoindre("127.0.0.1", 47892)
+    time.sleep(.3)
+    ps = Partie(app, "serveur", hote=srv)
+    pa = Partie(app, "client", connexion=ca, camp=ra["camp"])
+    pb = Partie(app, "client", connexion=cb, camp=rb["camp"])
+    for k in range(60 * 6):
+        for q in (ps, pa, pb):
+            q.maj(1 / 60)
+        if k == 60 * 2:
+            m = ps.monde
+            sa = next((i, j) for i in range(1, N) for j in range(1, N) if m.peut_agir(0, i, j) and m.planifier(i, j, 1))
+            sb = next((i, j) for i in range(1, N) for j in range(1, N) if m.peut_agir(1, i, j) and m.planifier(i, j, 1))
+            ha, hb = m.h[sa[0]][sa[1]], m.h[sb[0]][sb[1]]
+            pa.executer("agir", *sa, 1)
+            pb.executer("agir", *sb, 1)
+        time.sleep(1 / 240)
+    m = ps.monde
+    print(f"serveur : camps {ra['camp']}/{rb['camp']}, bleu {ha}->{m.h[sa[0]][sa[1]]}, rouge {hb}->{m.h[sb[0]][sb[1]]},",
+          "reliefs identiques" if m.h == pa.monde.h == pb.monde.h else "RELIEFS DIFFÉRENTS")
+    ca.fermer()
+    for _ in range(30):
+        ps.maj(1 / 60)
+        time.sleep(1 / 120)
+    print("   le bleu part : ordinateur pour les camps", [ia.camp for ia in ps.ias], "· joueurs restants", [c for c, _ in ps.liens])
+    capture("10_serveur", ps)
+    srv.fermer()
     # jeu au clavier
     p = Partie(app, "solo", "facile")
     for _ in range(60 * 3):
@@ -107,6 +136,46 @@ def test_sans_ecran(dossier):
         p.maj(1 / 60)
     print("N une fois : même île" if p.monde.h is graine else "N une fois : ÎLE CHANGÉE")
     capture("8_clavier", p)
+    # jeu au doigt (comme sur un téléphone)
+    app.tactile = True
+    p = Partie(app, "solo", "facile")
+    for _ in range(60):
+        p.maj(1 / 60)
+    F = pygame.event.Event
+    def doigt(typ, fid, x, y):
+        p.evenement(F(typ, finger_id=fid, x=x / W, y=y / H, dx=0, dy=0, touch_id=0, pressure=1))
+    m = p.monde
+    cible = next((i, j) for i in range(N) for j in range(N) if m.peut_agir(0, i, j) and m.planifier(i, j, 1)
+                 and 200 < p.ecran_de(i, j)[0] < W - 300 and 150 < p.ecran_de(i, j)[1] < H - 160)
+    sx, sy = p.ecran_de(*cible)
+    s0 = p.sommet_sous(sx, sy)
+    h0 = m.h[s0[0]][s0[1]]
+    doigt(pygame.FINGERDOWN, 1, sx, sy); p.maj(.1); doigt(pygame.FINGERUP, 1, sx, sy)
+    print(f"doigt : toucher {s0} altitude {h0} -> {m.h[s0[0]][s0[1]]}")
+    r = p.rect_outil(1)
+    doigt(pygame.FINGERDOWN, 1, *r.center); doigt(pygame.FINGERUP, 1, *r.center)
+    print("   outil choisi :", p.outil_t, "(1 = Abaisser)")
+    cx0 = p.cam.x
+    doigt(pygame.FINGERDOWN, 1, 600, 300)
+    for k in range(10):
+        doigt(pygame.FINGERMOTION, 1, 600 - 20 * k, 300)
+    doigt(pygame.FINGERUP, 1, 420, 300)
+    print(f"   glisser : caméra x {cx0:.0f} -> {p.cam.x:.0f}, relief inchangé : {m.h[s0[0]][s0[1]] == h0 + 1}")
+    z0 = p.cam.zoom
+    doigt(pygame.FINGERDOWN, 1, 500, 360); doigt(pygame.FINGERDOWN, 2, 700, 360)
+    for k in range(10):
+        doigt(pygame.FINGERMOTION, 1, 500 - 10 * k, 360); doigt(pygame.FINGERMOTION, 2, 700 + 10 * k, 360)
+    doigt(pygame.FINGERUP, 1, 400, 360); doigt(pygame.FINGERUP, 2, 800, 360)
+    print(f"   pincer : zoom {z0:.2f} -> {p.cam.zoom:.2f}")
+    p.cam.zoomer(1 / p.cam.zoom)
+    doigt(pygame.FINGERDOWN, 1, *p.rect_menu().center); doigt(pygame.FINGERUP, 1, *p.rect_menu().center)
+    p.t_aide = 5; p.aide = True
+    capture("9_tactile_pause", p)
+    a, _ = p.rects_pause()
+    doigt(pygame.FINGERDOWN, 1, *a.center); doigt(pygame.FINGERUP, 1, *a.center)
+    print("   bouton pause puis « Reprendre » : pause =", p.pause)
+    capture("9_tactile", p)
+    app.tactile = False
     # musique
     mus = app.musique
     for _ in range(100):

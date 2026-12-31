@@ -32,12 +32,20 @@ NIVEAUX = [  # (nom, surface plate minimale, capacité)
 ]
 
 # pouvoirs divins : (nom, coût en foi, touche)
-MODELER, SEISME, APPEL = 0, 1, 2
+MODELER, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON = range(8)
 POUVOIRS = [
     ("Modeler la terre", 0, "1"),
     ("Séisme", 150, "2"),
     ("Appel aux armes", 40, "3"),
+    ("Marécage", 90, "4"),
+    ("Montagne", 200, "5"),
+    ("Chevalier", 120, "6"),
+    ("Déluge", 450, "7"),
+    ("Armageddon", 800, "8"),
 ]
+RAYON_MARAIS = 2            # rayon de la zone de marais (en cases)
+RAYON_MONTAGNE = 3
+HAUTEUR_MONTAGNE = 4        # niveaux ajoutés au sommet de la montagne
 RAYON_SEISME = 3
 DUREE_APPEL = 30.0          # secondes pendant lesquelles le drapeau de ralliement reste planté
 
@@ -53,7 +61,7 @@ DEPARTS = [(.28, .28), (.72, .72)]   # centres des deux îles (fraction de la ca
 # ---------------------------------------------------------------- réseau local
 PORT_TCP = 47810
 PORT_UDP = 47811            # annonce des parties sur le réseau local
-VERSION_PROTO = 3
+VERSION_PROTO = 4
 CADENCE_RESEAU = 1 / 15     # l'hôte envoie l'état du monde 15 fois par seconde
 
 

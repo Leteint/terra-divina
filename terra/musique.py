@@ -45,7 +45,7 @@ class Musique:
             self.freq, self.format, self.canaux = pygame.mixer.get_init()
             pygame.mixer.set_num_channels(24)
             self.ok = True
-        except pygame.error:
+        except (pygame.error, NotImplementedError, ImportError):   # pas de son disponible : le jeu reste muet
             return
         threading.Thread(target=self.synthetiser, daemon=True).start()
 
