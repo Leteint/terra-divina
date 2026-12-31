@@ -1,14 +1,14 @@
 """Réglages et constantes de Terra Divina."""
 
 # ---------------------------------------------------------------- monde
-N = 72                      # taille de la carte en cases
+N = 96                      # taille de la carte en cases
 MAXH = 8                    # altitude maximale
 TW, TH, HS = 32, 16, 8      # largeur / hauteur d'une case iso, hauteur d'un niveau (pixels)
 
 # ---------------------------------------------------------------- écran
 W, H = 1280, 720
 FPS = 60
-ZOOM_MIN, ZOOM_MAX = 0.72, 3.0
+ZOOM_MIN, ZOOM_MAX = 0.6, 3.0
 
 ORIGINE_X = N * TW // 2 + 4
 ORIGINE_Y = MAXH * HS + 40
@@ -21,7 +21,7 @@ FOI_DEPART = 80.0
 FOI_PAR_HABITANT = 0.015    # foi gagnée par habitant et par seconde
 CROISSANCE = 3.0            # secondes pour gagner un habitant
 VITESSE_FIDELE = 1.4        # cases par seconde
-MAX_FIDELES = 110           # fidèles en route au maximum, par camp
+MAX_FIDELES = 130           # fidèles en route au maximum, par camp
 
 NIVEAUX = [  # (nom, surface plate minimale, capacité)
     ("Tente", 1, 3),
@@ -30,6 +30,14 @@ NIVEAUX = [  # (nom, surface plate minimale, capacité)
     ("Manoir", 16, 24),
     ("Château", 22, 40),
 ]
+
+# force d'un habitant selon sa demeure, et temps (s) pour qu'y naisse un habitant :
+# les petites demeures se peuplent vite d'habitants faibles, les grandes lentement d'habitants forts
+FORCE_NIVEAU = [1, 2, 3, 5, 8]
+CROISSANCE_NIVEAU = [1.5, 2.5, 3.5, 5.0, 7.0]
+FORCE_MAX = 40 * 8
+# emprise au sol (côté du carré, en cases) : tente et hutte 1 case, maison et manoir 2×2, château 3×3
+COTE_EMPRISE = [1, 1, 2, 2, 3]          # force d'un château plein (pour les jauges)
 
 # pouvoirs divins : (nom, coût en foi, touche)
 MODELER, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON = range(8)
@@ -61,7 +69,7 @@ DEPARTS = [(.28, .28), (.72, .72)]   # centres des deux îles (fraction de la ca
 # ---------------------------------------------------------------- réseau local
 PORT_TCP = 47810
 PORT_UDP = 47811            # annonce des parties sur le réseau local
-VERSION_PROTO = 4
+VERSION_PROTO = 5
 CADENCE_RESEAU = 1 / 15     # l'hôte envoie l'état du monde 15 fois par seconde
 
 

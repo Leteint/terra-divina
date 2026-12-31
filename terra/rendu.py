@@ -5,7 +5,7 @@ import random
 
 import pygame
 
-from .regles import (NIVEAUX, N, MAXH, TW, TH, HS, ORIGINE_X, ORIGINE_Y, SURF_W, SURF_H,
+from .regles import (NIVEAUX, FORCE_MAX, COTE_EMPRISE, N, MAXH, TW, TH, HS, ORIGINE_X, ORIGINE_Y, SURF_W, SURF_H,
                      CAMPS, RAYON_SEISME, clamp)
 
 NV = N + 1
@@ -96,12 +96,15 @@ def _pg(s, col, pts, contour=True):
 class Croquis:
     """Petit outil pour dessiner des volumes isométriques dans un sprite."""
 
-    def __init__(self, taille=(104, 104), ancre=(52, 82)):
+    def __init__(self, taille=(104, 104), ancre=(52, 82), k=1.0, kz=1.0):
+        """k : échelle au sol (emprise de la demeure), kz : échelle des hauteurs."""
         self.s = pygame.Surface(taille, pygame.SRCALPHA)
         self.ax, self.ay = ancre
+        self.k, self.kz = k, kz
 
     def p(self, i, j, z=0.0):
-        return (self.ax + (i - j) * TW / 2, self.ay + (i + j) * TH / 2 - z)
+        k = self.k
+        return (self.ax + (i - j) * k * TW / 2, self.ay + (i + j) * k * TH / 2 - z * self.kz)
 
     def ombre(self, a, b, ox=0.0, oy=0.0, decal=.16, alpha=70):
         o = pygame.Surface(self.s.get_size(), pygame.SRCALPHA)
@@ -160,8 +163,13 @@ class Croquis:
         pygame.draw.polygon(self.s, CAMPS[camp][2], pts, 1)
 
 
+ECHELLE_SPRITE = [(1, 1), (1, 1), (1.8, 1.35), (1.85, 1.45), (2.75, 1.7)]   # (sol, hauteur) par type
+
+
 def sprite_habitation(niveau, camp):
-    c = Croquis()
+    """Sprite d'une demeure ; l'ancre (52·k, 82·k) est le centre de son emprise au sol."""
+    k, kz = ECHELLE_SPRITE[niveau]
+    c = Croquis((int(104 * k), int(104 * k)), (int(52 * k), int(82 * k)), k, kz)
     toit = CAMPS[camp][3]
     platre, bois, pierre = (234, 224, 204), (146, 100, 60), (170, 166, 158)
     if niveau == 0:                                     # tente
@@ -221,10 +229,13 @@ def sprite_habitation(niveau, camp):
 RANGS = ["Vagabond", "Paysan", "Milicien", "Chevalier", "Prince"]
 
 
-def rang_force(pop):
-    """Apparence d'un fidèle selon sa force (mêmes seuils que les capacités des habitations)."""
-    for k, (_, _, cap) in enumerate(NIVEAUX[:4]):
-        if pop <= cap:
+SEUILS_RANGS = [3, 12, 36, 120]     # force d'une tente, hutte, maison, manoir pleins
+
+
+def rang_force(force):
+    """Apparence d'un fidèle selon sa force : vagabond, paysan, milicien, chevalier, prince."""
+    for k, seuil in enumerate(SEUILS_RANGS):
+        if force <= seuil:
             return k
     return 4
 
@@ -797,16 +808,17 @@ class Rendu:
         if cle not in self.cache_hab:
             img = sprite_habitation(niveau, camp)
             r = img.get_bounding_rect()
-            self.cache_hab[cle] = (convertir(img.subsurface(r).copy()), r.x - 52, r.y - 80)
+            k = ECHELLE_SPRITE[niveau][0]
+            self.cache_hab[cle] = (convertir(img.subsurface(r).copy()), r.x - int(52 * k), r.y - int(82 * k) + 2)
         return self.cache_hab[cle]
 
     def jauge(self, s, x, y, pop, camp):
-        """Jauge de force au-dessus d'un fidèle (pleine à 40, la force d'un château)."""
+        """Jauge de force au-dessus d'un fidèle (pleine pour un château plein ; échelle racine carrée)."""
         w = 26
         r = pygame.Rect(int(x - w / 2), int(y), w, 5)
         pygame.draw.rect(s, (12, 14, 24), r.inflate(2, 2))
         pygame.draw.rect(s, (60, 60, 70), r)
-        pygame.draw.rect(s, melange(CAMPS[camp][1], (255, 255, 255), .2), (r.x, r.y, max(1, int(w * min(1, pop / 40))), 5))
+        pygame.draw.rect(s, melange(CAMPS[camp][1], (255, 255, 255), .2), (r.x, r.y, max(1, int(w * min(1, math.sqrt(pop / FORCE_MAX)))), 5))
         ch = self.chiffre(pop)
         s.blit(ch, (x - ch.get_width() // 2, y - ch.get_height() - 1))
 
@@ -840,12 +852,14 @@ class Rendu:
         # objets triés par profondeur
         hb = monde.habitations
         objets = []
+        occ = monde.occupation()
         for (i, j), (img, x, y) in self.arbres.items():
-            if any((a, b) in hb for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1)):
+            if any((a, b) in occ for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1)):
                 continue
             objets.append((x + y, 0, img, x, y))
         for (i, j), hab in hb.items():
-            objets.append((i + j + 1.05, 1, hab, i + .5, j + .5))
+            cx, cy = hab.centre()
+            objets.append((cx + cy + .55 + .5 * COTE_EMPRISE[hab.niveau], 1, hab, cx, cy))
         for f in monde.fideles:
             x, y = positions.get(f.id, (f.x, f.y)) if positions else (f.x, f.y)
             objets.append((x + y, 2, f, x, y))

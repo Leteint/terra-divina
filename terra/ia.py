@@ -2,12 +2,12 @@
 import math
 import random
 
-from .regles import N, POUVOIRS, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, NIVEAUX
+from .regles import N, FORCE_NIVEAU, POUVOIRS, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, NIVEAUX
 
 NIVEAUX_IA = {  # délai entre deux décisions (s), réserve de foi, agressivité, paix initiale (s), supériorité exigée
     "facile": (2.6, 60, .3, 480, 3.2),
     "normal": (.8, 25, 1.0, 180, 1.6),
-    "difficile": (.4, 15, 1.6, 120, 1.15),
+    "difficile": (.4, 15, 1.6, 120, 1.35),
 }
 
 
@@ -63,21 +63,23 @@ class IA:
         cout = POUVOIRS[APPEL][1]
         if m.foi[c] < cout + self.reserve or not mes_hab:
             return False
-        force = sum(h.pop // 2 for h in mes_hab if h.pop >= 4) + \
+        if m.ralliement[c] is not None:         # un drapeau est déjà planté : on laisse l'assaut se faire
+            return False
+        force = sum(h.pop // 2 * FORCE_NIVEAU[h.niveau] for h in mes_hab if h.pop >= 4) + \
             sum(f.pop for f in m.fideles if f.camp == c)
         cibles = []
-        ecrasant = sum(h.pop for h in mes_hab) > 6 * max(1, sum(g.pop for g in m.habitations.values() if g.camp != c))
+        ecrasant = sum(h.force() for h in mes_hab) > 6 * max(1, sum(g.force() for g in m.habitations.values() if g.camp != c))
         for h in m.habitations.values():
             if h.camp == c:
                 continue
             dist = min(math.hypot(h.i - a.i, h.j - a.j) for a in mes_hab)
             if dist <= (16 if m.ncamps < 2 else 30) or ecrasant:
-                cibles.append((h.pop + dist * .5, h))
+                cibles.append((h.force() + dist * .5, h))
         if not cibles:
             self.t_attaque = 20
             return False
         _, cible = min(cibles, key=lambda t: t[0])
-        if force < cible.pop * self.superiorite + 4:
+        if force < cible.force() * self.superiorite + 4:
             self.t_attaque = 15
             return False
         m.appel(c, cible.i, cible.j)
@@ -104,9 +106,11 @@ class IA:
                 base = min(mes_hab, key=lambda h: (h.i - ennemi.i) ** 2 + (h.j - ennemi.j) ** 2)
                 if m.chevalier(c, base.i, base.j) is None:
                     return True
-        # l'Armageddon, quand on est nettement plus nombreux (normal et difficile)
+        # l'Armageddon, quand on est nettement plus fort (normal et difficile) ; si la partie
+        # s'éternise, l'avance exigée baisse (de 50 % à 12 min jusqu'à 5 % à 20 min) : la bataille finale tranche
         if libre >= POUVOIRS[ARMAGEDDON][1] + 50 and not m.armageddon:
-            if m.stats(c)[0] > 1.5 * max(1, m.stats(1 - c)[0]) and m.armageddon_(c) is None:
+            exige = max(1.05, 1.5 - max(0.0, m.temps - 720) / 480 * .45)
+            if m.stats(c)[0] > exige * max(1, m.stats(1 - c)[0]) and m.armageddon_(c) is None:
                 return True
         # le déluge (difficile), si l'ennemi vit plus bas que nous
         if self.niveau == "difficile" and libre >= POUVOIRS[DELUGE][1] + 100:

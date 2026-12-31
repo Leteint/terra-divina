@@ -61,6 +61,14 @@ class Pygame2Recipe(CompiledComponentsPythonRecipe):
                 png_includes="-I"+png_inc_dir,
                 freetype_includes=""
             )
+            # Le modèle Android de pygame 2.6.1 est périmé : sans les blitters SIMD, surface.so
+            # référence des fonctions absentes (alphablit_alpha_sse2_argb_surf_alpha…) et le jeu
+            # se ferme au démarrage. On reprend la liste de la configuration générale (Setup.SDL2.in) ;
+            # sur arm64 ces fichiers passent par NEON (sse2neon).
+            ancien = "surface src_c/surface.c"
+            assert ancien in setup_file, "ligne surface introuvable dans Setup.Android.SDL2.in"
+            setup_file = setup_file.replace(
+                ancien, "surface src_c/simd_blitters_sse2.c src_c/simd_blitters_avx2.c src_c/surface.c")
             open("Setup", "w").write(setup_file)
 
     def get_recipe_env(self, arch):

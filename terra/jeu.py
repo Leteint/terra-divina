@@ -8,7 +8,7 @@ import pygame
 
 from .regles import (N, W, H, FPS, MAXH, ZOOM_MIN, ZOOM_MAX, SURF_W, SURF_H, CAMPS, DEPARTS,
                      POUVOIRS, MODELER, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, NIVEAUX,
-                     CADENCE_RESEAU, PORT_TCP, clamp)
+                     CADENCE_RESEAU, PORT_TCP, FORCE_NIVEAU, COTE_EMPRISE, clamp)
 from .monde import Monde
 from .ia import IA
 from .musique import Musique
@@ -28,7 +28,7 @@ DESCRIPTIONS = [
     "Clic : une montagne surgit sur la zone visée, même hors de votre territoire",
     "Clic : vos fidèles en route s'unissent en un chevalier qui part raser l'ennemi",
     "Clic n'importe où : les eaux montent, tout le relief descend d'un niveau",
-    "Clic n'importe où : bataille finale au centre — le peuple le plus nombreux (pas la foi) l'emporte",
+    "Clic n'importe où : bataille finale au centre — le peuple à la plus grande force totale (pas la foi) l'emporte",
 ]
 ACTIONS = {SEISME: "seisme", APPEL: "appel", MARAIS: "marais", MONTAGNE: "montagne",
            CHEVALIER: "chevalier", DELUGE: "deluge", ARMAGEDDON: "armageddon"}   # pouvoir -> nom de l'action (aussi sur le réseau)
@@ -224,8 +224,10 @@ class Partie:
         m = self.monde
         best, bd = None, 1e9
         for hab in m.habitations.values():
-            x, y = iso(hab.i + .5, hab.j + .5, m.altitude(hab.i + .5, hab.j + .5))
-            if abs(wx - x) < 13 and -26 - hab.niveau * 4 < wy - y < 6:
+            cx, cy = hab.centre()
+            x, y = iso(cx, cy, m.h[hab.i][hab.j])
+            c = COTE_EMPRISE[hab.niveau]
+            if abs(wx - x) < 13 * c and -26 - hab.niveau * 6 - c * 6 < wy - y < 6 * c:
                 d = abs(wx - x) + abs(wy - y + 8)
                 if d < bd:
                     best, bd = hab, d
@@ -833,11 +835,12 @@ class Partie:
         pop, nh, nf = m.stats(c)
         x = 430
         icone_peuple(ecran, x, 34, coul)
-        texte(ecran, f"{pop}", (x + 14, 18), 18, TEXTE, gras=True)
-        x = 520
+        texte(ecran, f"{pop}", (x + 14, 14), 18, TEXTE, gras=True)
+        texte(ecran, "force", (x + 14, 35), 11, GRIS)
+        x = 515
         icone_maison(ecran, x, 32, CAMPS[c][3])
-        texte(ecran, f"{nh}", (x + 13, 18), 18, TEXTE, gras=True)
-        texte(ecran, f"{nf} en route", (x + 50, 22), 13, GRIS)
+        texte(ecran, f"{nh}", (x + 13, 14), 18, TEXTE, gras=True)
+        texte(ecran, f"{nf} en route", (x + 13, 35), 11, GRIS)
         if duel:
             p0, p1 = m.stats(0)[0], m.stats(1)[0]
             r = pygame.Rect(720, 22, 300, 16)
@@ -899,7 +902,7 @@ class Partie:
         elif self.clavier and self.kc:
             i, j = self.kc
             for a, b in ((i, j), (i - 1, j), (i, j - 1), (i - 1, j - 1)):
-                hab = m.habitations.get((a, b))
+                hab = m.occupant(a, b)
                 if hab:
                     break
             if hab:
@@ -910,7 +913,8 @@ class Partie:
         if hab is not None:
             if True:
                 nomh = NIVEAUX[hab.niveau][0]
-                txt = f"{nomh} {['bleu', 'rouge'][hab.camp]}{'e' if hab.niveau < 3 else ''} · {hab.pop}/{NIVEAUX[hab.niveau][2]} habitants"
+                txt = (f"{nomh} {['bleu', 'rouge'][hab.camp]}{'e' if hab.niveau < 3 else ''} · "
+                       f"{hab.pop}/{NIVEAUX[hab.niveau][2]} habitants de force {FORCE_NIVEAU[hab.niveau]} · force {hab.force()}")
                 largeur = 18 + len(txt) * 7
                 bx = clamp(souris[0] + 16, 0, W - largeur)
                 panneau(ecran, pygame.Rect(bx, souris[1] + 18, largeur, 26), 225)

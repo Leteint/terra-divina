@@ -15,7 +15,7 @@ Un « god game » original, en Python. Vous êtes un dieu : vous modelez la terr
 - **Jouable entièrement au clavier** (curseur, élever, abaisser, aplanir) ou à la souris.
 - **Réseau local** : un PC héberge, l'autre trouve la partie tout seul.
 - **Musique composée à la volée** : nappes et harpe en ré mineur, mélodie improvisée à chaque partie.
-- Graphismes isométriques entièrement dessinés par le code : relief éclairé, mer animée, forêts, effets, zoom de 72 % à 300 %.
+- Graphismes isométriques entièrement dessinés par le code : relief éclairé, mer animée, forêts, effets, zoom de 60 % à 300 %.
 
 | | |
 |---|---|
@@ -66,9 +66,12 @@ La musique est composée par le jeu lui-même (nappes d'accords et harpe en ré 
 
 ## Règles en bref
 
-- Les fidèles bâtissent sur une case plate. Plus la terrasse plate est grande, plus l'habitation grandit : tente, hutte, maison, manoir, puis château.
+- Carte de 96 × 96 cases. Les fidèles bâtissent sur une case plate. Plus la terrasse plate est grande, plus l'habitation grandit : tente, hutte, maison, manoir, puis château.
+- **Chaque demeure occupe sa place au sol** : tente et hutte 1 case, maison et manoir 2 × 2, château 3 × 3, avec toujours une allée d'une case entre deux demeures. Quand on aplanit, une demeure qui peut grandir prend la place des petites demeures de son camp qui la gênent : leurs habitants en sortent en personnages qui gardent leur force.
 - Une habitation pleine envoie des colons fonder plus loin. Si un ennemi est proche, ils vont l'attaquer.
-- Un groupe plus nombreux qu'une habitation ennemie la conquiert.
+- **La force dépend de la demeure** : un habitant de tente vaut 1, de hutte 2, de maison 3, de manoir 5, de château 8. Les tentes se peuplent vite (un habitant toutes les 1,5 s), les châteaux lentement (toutes les 7 s) mais produisent plus de force au total.
+- La force d'un groupe est la somme des forces de ceux qui le composent ; elle se conserve quand ils fondent une demeure, en sortent ou fusionnent (chevalier, Armageddon).
+- Un groupe plus fort qu'une habitation ennemie (habitants × force de la demeure) la conquiert ; les duels et l'Armageddon se jouent sur la force totale.
 - L'apparence d'un fidèle dépend de sa force : vagabond, paysan, milicien, chevalier, prince. En le survolant (souris ou curseur clavier), on voit sa jauge de force.
 - Deux fidèles ennemis qui se croisent se battent en duel, coup après coup : le plus fort a plus de chances de l'emporter.
 - On ne peut modeler que sur son territoire : les pointillés autour de ses habitations et de ses fidèles.

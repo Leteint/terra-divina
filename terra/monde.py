@@ -4,12 +4,33 @@ import random
 
 from .regles import (N, MAXH, COUT_CASE, FOI_DEPART, FOI_PAR_HABITANT, CROISSANCE,
                      VITESSE_FIDELE, MAX_FIDELES, NIVEAUX, POUVOIRS, SEISME, APPEL,
-                     MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
+                     MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, FORCE_NIVEAU, CROISSANCE_NIVEAU, COTE_EMPRISE, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
                      RAYON_SEISME, DUREE_APPEL, INFLUENCE_HAB, INFLUENCE_FIDELE,
                      DEPARTS, CAMPS, clamp)
 
 NV = N + 1          # nombre de sommets par côté
 CODES_MODE = {"libre": "l", "appel": "a", "assaut": "s", "chevalier": "c", "armageddon": "g"}
+
+
+ARMEE = 120        # au-delà de cette force, un groupe ne bâtit plus : il part conquérir
+
+
+def emprise(i, j, niveau):
+    """Cases occupées par une demeure ancrée en (i, j) : 1 case, 2×2 ou 3×3 selon son type."""
+    c = COTE_EMPRISE[niveau]
+    o = -((c - 1) // 2)
+    return [(a, b) for a in range(i + o, i + o + c) for b in range(j + o, j + o + c)]
+
+
+def centre_emprise(i, j, niveau):
+    c = COTE_EMPRISE[niveau]
+    o = -((c - 1) // 2)
+    return i + o + c / 2, j + o + c / 2
+
+
+def gens(force, niveau):
+    """Nombre d'habitants qu'une force donne dans une demeure de ce niveau (au moins 1)."""
+    return max(1, round(force / FORCE_NIVEAU[niveau]))
 
 
 class Habitation:
@@ -22,8 +43,15 @@ class Habitation:
         self.t = 0.0
         self.camp = camp
 
+    def force(self):
+        return self.pop * FORCE_NIVEAU[self.niveau]
+
+    def centre(self):
+        return centre_emprise(self.i, self.j, self.niveau)
+
 
 class Fidele:
+    """Un groupe en route. Son attribut `pop` est sa FORCE : la somme des forces de ceux qui le composent."""
     __slots__ = ("id", "x", "y", "pop", "camp", "cible", "pause", "phase", "mode", "assaut", "duel", "t_coup", "chemin")
 
     def __init__(self, ident, x, y, pop, camp, mode="libre"):
@@ -49,6 +77,8 @@ class Monde:
         self.h = [[0] * NV for _ in range(NV)]
         self.habitations = {}
         self.marais = set()                     # cases de marécage
+        self._occ = None
+        self.t_rencontre = 0.0
         self.armageddon = False                 # bataille finale en cours
         self.champ = None                       # distance (en cases) de chaque case au centre de l'arène
         self.t_champ = 0.0
@@ -78,13 +108,14 @@ class Monde:
     # ------------------------------------------------------------ relief
     def generer(self):
         r = self.rng
+        e = N / 72                              # les reliefs ont été réglés pour une carte de 72 cases
         bosses = [(r.uniform(N * .15, N * .85), r.uniform(N * .15, N * .85),
-                   r.uniform(2.5, 7), r.uniform(1.5, 5.5)) for _ in range(28 if self.ncamps < 2 else 46)]
+                   r.uniform(2.5, 7), r.uniform(1.5, 5.5)) for _ in range(int((28 if self.ncamps < 2 else 46) * e * e))]
         bosses += [(r.uniform(N * .3, N * .7), r.uniform(N * .3, N * .7),
-                    r.uniform(9, 15), r.uniform(1, 2)) for _ in range(4)]
+                    r.uniform(9, 15) * e, r.uniform(1, 2)) for _ in range(4)]
         for c in range(self.ncamps):            # une terre accueillante à chaque point de départ
             fx, fy = DEPARTS[c]
-            bosses.append((fx * N, fy * N, 6.5, 3.2 if self.ncamps < 2 else 2.0))
+            bosses.append((fx * N, fy * N, 6.5 * e, 3.2 if self.ncamps < 2 else 2.0))
         brut = [[0.0] * NV for _ in range(NV)]
         for i in range(NV):
             for j in range(NV):
@@ -200,7 +231,7 @@ class Monde:
             return f"Pas assez de foi ({cout:.0f} nécessaires)"
         self.foi[camp] -= cout
         self.appliquer(plan)
-        self.verifier_habitations()
+        self.verifier_habitations(self.zone_plan(plan))
         return None
 
     def aplanir(self, camp, i, j):
@@ -257,12 +288,14 @@ class Monde:
         for (a, b) in cases:
             self.marais.add((a, b))
             self.marquer_case(a, b)
-            hab = self.habitations.pop((a, b), None)
+            hab = self.occupant(a, b)
             if hab is not None:
+                del self.habitations[(hab.i, hab.j)]
                 self.noyes[hab.camp] += hab.pop
                 self.effets.append(("ruine", a + .5, b + .5, hab.camp))
                 if hab.camp != camp:
                     self.evenements.append((hab.camp, "Un marécage a englouti une de vos habitations !"))
+        self._occ = None
         self.effets.append(("marais", i, j, camp))
         self.version += 1
         return None
@@ -297,7 +330,7 @@ class Monde:
                       and math.hypot(h.i - i, h.j - j) <= 8),
                      key=lambda h: math.hypot(h.i - i, h.j - j), default=None)
         renfort = maison.pop // 2 if maison else 0
-        force = sum(f.pop for f in miens) + renfort
+        force = sum(f.pop for f in miens) + renfort * (FORCE_NIVEAU[maison.niveau] if maison else 1)
         if force < 2:
             return "Pas assez de fidèles ici pour former un chevalier"
         err = self.payer(camp, CHEVALIER)
@@ -358,9 +391,10 @@ class Monde:
         self.sales = None
         self.version += 1
         for hab in list(self.habitations.values()):
-            self.fideles.append(Fidele(self.nouvel_id(), hab.i + .5, hab.j + .5, hab.pop, hab.camp, "armageddon"))
+            self.fideles.append(Fidele(self.nouvel_id(), hab.i + .5, hab.j + .5, hab.force(), hab.camp, "armageddon"))
             self.effets.append(("ruine", hab.i + .5, hab.j + .5, hab.camp))
         self.habitations = {}
+        self._occ = None
         for f in self.fideles:
             f.mode, f.cible, f.assaut, f.chemin = "armageddon", None, None, None
         self.ralliement = [None, None]
@@ -454,7 +488,8 @@ class Monde:
             if hab.camp == camp and hab.pop >= 4:
                 partants = hab.pop // 2
                 hab.pop -= partants
-                self.fideles.append(Fidele(self.nouvel_id(), hab.i + .5, hab.j + .9, partants, camp, "appel"))
+                self.fideles.append(Fidele(self.nouvel_id(), hab.i + .5, hab.j + .9,
+                                           partants * FORCE_NIVEAU[hab.niveau], camp, "appel"))
         self.evenements.append((camp, "Aux armes ! Vos fidèles rejoignent le drapeau"))
         return None
 
@@ -479,37 +514,81 @@ class Monde:
             return a
         return None
 
-    def surface_plate(self, i, j):
+    # ------------------------------------------------------------ emprise au sol
+    def occupation(self):
+        """Case -> demeure qui l'occupe (recalculé à la demande)."""
+        if self._occ is None:
+            occ = {}
+            for hab in self.habitations.values():
+                for c in emprise(hab.i, hab.j, hab.niveau):
+                    occ[c] = hab
+            self._occ = occ
+        return self._occ
+
+    def occupant(self, i, j):
+        """Demeure dont l'emprise couvre la case (i, j), ou None."""
+        hab = self.occupation().get((i, j))
+        if hab is not None and self.habitations.get((hab.i, hab.j)) is not hab:
+            return None
+        return hab
+
+    def libre_autour(self, a, b, moi=None, evince=None):
+        """Ni la case ni ses voisines ne sont occupées par une autre demeure (une allée sépare les demeures).
+        Si `evince` est un ensemble, les petites demeures du même camp que `moi` n'en empêchent pas :
+        elles y sont ajoutées (elles laisseront la place en devenant des personnages)."""
+        occ = self.occupation()
+        for x in (a - 1, a, a + 1):
+            for y in (b - 1, b, b + 1):
+                h = occ.get((x, y))
+                if h is not None and h is not moi and self.habitations.get((h.i, h.j)) is h:
+                    if evince is not None and h.camp == moi.camp and h.niveau <= moi.niveau:
+                        evince.add(h)
+                        continue
+                    return False
+        return True
+
+    def surface_plate(self, i, j, moi=None, evincer=False):
+        """Cases plates à la même altitude, non occupées par une autre demeure, dans le carré 5×5 autour."""
         ha = self.plate(i, j)
         if ha is None:
             return 0
-        autres = [(a, b) for a in range(i - 3, i + 4) for b in range(j - 3, j + 4)
-                  if (a, b) != (i, j) and (a, b) in self.habitations]
+        occ = self.occupation()
         n = 0
         for a in range(i - 2, i + 3):
             for b in range(j - 2, j + 3):
-                if self.plate(a, b) == ha and not any(
-                        abs(a - x) <= 1 and abs(b - y) <= 1 for (x, y) in autres):
-                    n += 1
+                if self.plate(a, b) == ha:
+                    h = occ.get((a, b))
+                    if h is None or h is moi or (evincer and h.camp == moi.camp and h.niveau <= moi.niveau):
+                        n += 1
         return n
 
-    def niveau_pour(self, i, j):
-        s = self.surface_plate(i, j)
-        niv = 0
-        for k, (_, mini, _) in enumerate(NIVEAUX):
-            if s >= mini:
-                niv = k
-        return niv
+    def niveau_pour(self, i, j, moi=None, evince=None):
+        """Le plus grand type de demeure dont l'emprise tient sur le terrain plat libre.
+        Avec `evince` (un ensemble), une demeure existante peut s'étendre sur ses petites voisines
+        du même camp : celles qui la gênent sont placées dans l'ensemble (elles deviendront des personnages)."""
+        ha = self.plate(i, j)
+        evincer = evince is not None and moi is not None
+        s = self.surface_plate(i, j, moi, evincer)
+        s_libre = self.surface_plate(i, j, moi) if evincer else s
+        for k in range(len(NIVEAUX) - 1, 0, -1):
+            if s < NIVEAUX[k][1]:
+                continue
+            genees = set() if evincer else None
+            if all(self.plate(a, b) == ha and (a, b) not in self.marais and self.libre_autour(a, b, moi, genees)
+                   for (a, b) in emprise(i, j, k)):
+                if genees:
+                    if k <= moi.niveau:          # on n'evince que pour grandir
+                        continue
+                    evince |= genees
+                elif s_libre < NIVEAUX[k][1]:   # la surface comptait des voisines qu'on n'evince pas
+                    continue
+                return k
+        return 0
 
     def constructible(self, i, j):
         if self.plate(i, j) is None or (i, j) in self.marais:
             return False
-        hb = self.habitations
-        for a in range(i - 2, i + 3):
-            for b in range(j - 2, j + 3):
-                if (a, b) in hb:
-                    return False
-        return True
+        return self.libre_autour(i, j)
 
     def altitude(self, x, y):
         """Altitude interpolée en un point (coordonnées en cases)."""
@@ -567,27 +646,54 @@ class Monde:
                 self.fideles.append(Fidele(self.nouvel_id(), i + .5, j + .5, 1, camp))
                 n -= 1
 
-    def liberer(self, i, j, pop, camp):
-        """Fait sortir des fidèles d'une habitation (détruite ou pleine)."""
-        k = clamp(pop // 4, 1, 3)
-        part = max(1, pop // k)
+    def liberer(self, i, j, force, camp):
+        """Fait sortir d'une habitation (détruite ou pleine) des fidèles de cette force totale."""
+        k = clamp(force // 6, 1, 3)
+        part = max(1, force // k)
         for _ in range(k):
             ang = self.rng.random() * 6.283
             x = clamp(i + .5 + .6 * math.cos(ang), 0.1, N - .1)
             y = clamp(j + .5 + .6 * math.sin(ang), 0.1, N - .1)
             self.fideles.append(Fidele(self.nouvel_id(), x, y, part, camp))
 
-    def verifier_habitations(self):
+    @staticmethod
+    def zone_plan(plan):
+        """Demeures qu'un remodelage peut toucher : boîte des sommets modifiés, élargie de 5 cases."""
+        xs = [c[0] for c in plan]
+        ys = [c[1] for c in plan]
+        return (min(xs) - 5, min(ys) - 5, max(xs) + 5, max(ys) + 5)
+
+    def verifier_habitations(self, zone=None):
+        """Revoit le type de chaque demeure (ou seulement de celles dont l'ancre est dans
+        zone = (i0, j0, i1, j1)) : ruine, agrandissement, rétrécissement."""
         for (i, j), hab in list(self.habitations.items()):
+            if zone is not None and not (zone[0] <= i <= zone[2] and zone[1] <= j <= zone[3]):
+                continue
+            if self.habitations.get((i, j)) is not hab:     # déjà absorbée par une voisine
+                continue
             if self.plate(i, j) is None:
                 del self.habitations[(i, j)]
-                self.liberer(i, j, hab.pop, hab.camp)
+                self._occ = None
+                self.liberer(i, j, hab.force(), hab.camp)
                 self.effets.append(("ruine", i + .5, j + .5, hab.camp))
             else:
-                hab.niveau = self.niveau_pour(i, j)
+                evincees = set()
+                niv = self.niveau_pour(i, j, hab, evincees)
+                if niv != hab.niveau:
+                    hab.niveau = niv
+                    self._occ = None
+                if evincees:
+                    # la demeure s'agrandit : les petites demeures de son camp prises dans sa zone
+                    # disparaissent, leurs habitants en sortent en personnages qui gardent leur force
+                    for g in evincees:
+                        if self.habitations.get((g.i, g.j)) is g:
+                            del self.habitations[(g.i, g.j)]
+                            self.liberer(g.i, g.j, g.force(), g.camp)
+                    self.effets.append(("construction", *hab.centre(), hab.camp))
+                    self._occ = None
                 cap = NIVEAUX[hab.niveau][2]
                 if hab.pop > cap:
-                    self.liberer(i, j, hab.pop - cap, hab.camp)
+                    self.liberer(i, j, (hab.pop - cap) * FORCE_NIVEAU[hab.niveau], hab.camp)
                     hab.pop = cap
 
     def place_libre(self, i, j, r=6):
@@ -685,26 +791,29 @@ class Monde:
 
     def charge(self, f, hab):
         """Le chevalier ne prend pas les habitations : il les rase."""
-        if f.pop > hab.pop:
-            f.pop -= max(1, hab.pop // 2)
+        defense = hab.force()
+        if f.pop > defense:
+            f.pop -= max(1, defense // 2)
             del self.habitations[(hab.i, hab.j)]
+            self._occ = None
             self.effets.append(("ruine", hab.i + .5, hab.j + .5, hab.camp))
             self.effets.append(("combat", hab.i + .5, hab.j + .5, -1))
             if hab.niveau >= 2:
                 self.evenements.append((hab.camp, "Le chevalier ennemi a rasé une de vos habitations !"))
             f.assaut, f.cible, f.chemin, f.pause = None, None, None, .5
             return True
-        hab.pop = max(1, hab.pop - f.pop)
+        hab.pop = max(1, hab.pop - math.ceil(f.pop / FORCE_NIVEAU[hab.niveau]))
         self.effets.append(("combat", hab.i + .5, hab.j + .5, -1))
         self.evenements.append((f.camp, "Votre chevalier est tombé"))
         return False
 
     def assaillir(self, f, hab):
         """Un fidèle entre dans une habitation ennemie."""
-        if f.pop > hab.pop:
+        defense = hab.force()
+        if f.pop > defense:
             ancien = hab.camp
             hab.camp = f.camp
-            hab.pop = max(1, f.pop - hab.pop)
+            hab.pop = gens(f.pop - defense, hab.niveau)
             hab.t = 0.0
             self.effets.append(("prise", hab.i + .5, hab.j + .5, f.camp))
             if hab.niveau >= 2:                 # on n'annonce que les prises importantes
@@ -714,10 +823,10 @@ class Monde:
                 self.evenements.append((ancien, f"Vous avez perdu {'une' if fem else 'un'} {nom} !"))
             cap = NIVEAUX[hab.niveau][2]
             if hab.pop > cap:
-                self.liberer(hab.i, hab.j, hab.pop - cap, hab.camp)
+                self.liberer(hab.i, hab.j, (hab.pop - cap) * FORCE_NIVEAU[hab.niveau], hab.camp)
                 hab.pop = cap
         else:
-            hab.pop = max(1, hab.pop - f.pop)
+            hab.pop = max(1, hab.pop - math.ceil(f.pop / FORCE_NIVEAU[hab.niveau]))
             self.effets.append(("combat", hab.i + .5, hab.j + .5, f.camp))
 
     def maj_fidele(self, f, dt):
@@ -775,18 +884,26 @@ class Monde:
                 f.cible = (a + .5, b + .5)
             else:
                 f.cible = (hab.i + .5, hab.j + .5)
+        if f.cible is None and f.pop > ARMEE and self.ncamps > 1:
+            # une armée (groupe très fort) ne s'installe pas : elle part conquérir
+            cible = self.ennemi_proche(f.camp, f.x, f.y, 20)
+            if cible is not None:
+                f.mode, f.assaut = "assaut", (cible.i, cible.j)
+                f.cible = (cible.i + .5, cible.j + .5)
         if f.cible is None:
             cible = self.ennemi_proche(f.camp, f.x, f.y, 4)
-            if cible is not None and (f.pop >= cible.pop or f.pop >= 6 or not self.place_libre(ci, cj, 3)):
+            if cible is not None and (f.pop >= cible.force() or f.pop >= 6 or not self.place_libre(ci, cj, 3)):
                 f.mode, f.assaut = "assaut", (cible.i, cible.j)
                 f.cible = (cible.i + .5, cible.j + .5)
         if f.cible is None:
             if self.constructible(ci, cj):
-                hab = Habitation(ci, cj, f.pop, f.camp)
+                hab = Habitation(ci, cj, 1, f.camp)
                 hab.niveau = self.niveau_pour(ci, cj)
+                hab.pop = gens(f.pop, hab.niveau)    # la force se conserve : force = habitants × force de la demeure
                 self.habitations[(ci, cj)] = hab
+                self._occ = None
                 self.effets.append(("construction", ci + .5, cj + .5, f.camp))
-                self.verifier_habitations()
+                self.verifier_habitations((ci - 5, cj - 5, ci + 5, cj + 5))
                 return False
             case = self.meilleure_case(f)
             if case is None and self.ncamps > 1:   # plus de place pour bâtir : on part conquérir plus loin
@@ -823,8 +940,10 @@ class Monde:
         elif f.mode == "appel":
             if arrive:
                 f.pause = .4
-                proche = self.ennemi_proche(f.camp, f.x, f.y, 2)
-                if proche is not None:      # drapeau planté sur l'ennemi : à l'assaut !
+                proche = self.ennemi_proche(f.camp, f.x, f.y, 8)
+                if proche is None and f.pop > ARMEE:
+                    proche = self.ennemi_proche(f.camp, f.x, f.y, 20)
+                if proche is not None:      # drapeau planté près de l'ennemi : à l'assaut !
                     f.mode, f.assaut = "assaut", (proche.i, proche.j)
                     f.cible = None
         elif arrive:
@@ -870,13 +989,21 @@ class Monde:
                 gagnant.pause = .4
                 gagnant.cible = None
                 self.effets.append(("combat", touche.x, touche.y, -1))
-        # 2. nouvelles rencontres et regroupements
+        # 2. nouvelles rencontres et regroupements (dix fois par seconde suffisent)
+        self.t_rencontre -= dt
+        if self.t_rencontre <= 0:
+            self.t_rencontre = .1
+            self.rencontres()
+        if any(f.pop <= 0 for f in self.fideles):
+            self.fideles = [f for f in self.fideles if f.pop > 0]
+
+    def rencontres(self):
         grille = {}
         for f in self.fideles:
             if f.pop > 0:
                 grille.setdefault((int(f.x), int(f.y)), []).append(f)
         for f in self.fideles:
-            if f.pop <= 0:
+            if f.pop <= 0 or f.duel is not None:      # déjà en duel : ni rencontre ni regroupement
                 continue
             ci, cj = int(f.x), int(f.y)
             for a in (ci - 1, ci, ci + 1):
@@ -893,11 +1020,10 @@ class Monde:
                               and f.duel is None and g.duel is None and f.pause > 0 and g.pause > 0):
                             f.pop += g.pop
                             g.pop = 0
-        if any(f.pop <= 0 for f in self.fideles):
-            self.fideles = [f for f in self.fideles if f.pop > 0]
 
     def maj(self, dt):
         self.temps += dt
+        self._occ = None
         self.rng.shuffle(self.fideles)          # aucun camp n'agit toujours en premier (équité)
         self.fideles = [f for f in self.fideles if self.maj_fidele(f, dt)]
         if self.ncamps > 1:
@@ -908,8 +1034,9 @@ class Monde:
         for (i, j), hab in list(self.habitations.items()):
             cap = NIVEAUX[hab.niveau][2]
             hab.t += dt
-            if hab.t >= CROISSANCE:
-                hab.t -= CROISSANCE
+            delai = CROISSANCE_NIVEAU[hab.niveau]
+            if hab.t >= delai:
+                hab.t -= delai
                 if hab.pop < cap:
                     hab.pop += 1
                 # pleine : la moitié part fonder ailleurs (ou combattre un voisin ennemi)
@@ -918,7 +1045,7 @@ class Monde:
                     partants = max(1, cap // 2)
                     hab.pop -= partants
                     nb[hab.camp] += 1
-                    self.liberer(i, j, partants, hab.camp)
+                    self.liberer(i, j, partants * FORCE_NIVEAU[hab.niveau], hab.camp)
             self.foi[hab.camp] += hab.pop * FOI_PAR_HABITANT * dt
         for c in range(2):
             r = self.ralliement[c]
@@ -938,10 +1065,11 @@ class Monde:
                     self.evenements.append((-1, f"Le peuple {CAMPS[c][0].lower()} a disparu"))
 
     def stats(self, camp):
-        pop = sum(h.pop for h in self.habitations.values() if h.camp == camp)
+        """(force totale du peuple, nombre d'habitations, groupes en route)."""
+        force = sum(h.force() for h in self.habitations.values() if h.camp == camp)
         nh = sum(1 for h in self.habitations.values() if h.camp == camp)
         fid = [f for f in self.fideles if f.camp == camp]
-        return pop + sum(f.pop for f in fid), nh, len(fid)
+        return force + sum(f.pop for f in fid), nh, len(fid)
 
     def vider(self):
         """Renvoie et efface les effets et événements produits depuis le dernier appel."""
@@ -991,6 +1119,7 @@ class Monde:
                             self.sales.add((i, j))
             self.version += 1
         self.habitations = {}
+        self._occ = None
         for i, j, pop, niv, camp in d["hab"]:
             hab = Habitation(int(i), int(j), int(pop), int(camp) & 1)
             hab.niveau = int(clamp(niv, 0, len(NIVEAUX) - 1))
