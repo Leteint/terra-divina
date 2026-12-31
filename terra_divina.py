@@ -209,7 +209,33 @@ def main():
         test_sans_ecran(sys.argv[k + 1] if len(sys.argv) > k + 1 else os.path.join(DOSSIER, "captures"))
         return
     from terra.jeu import Application
-    Application().boucle()
+    try:
+        Application().boucle()
+    except Exception:
+        ecran_erreur()
+
+
+def ecran_erreur():
+    """Si le jeu plante (sur téléphone surtout), afficher l'erreur au lieu de se fermer sans rien dire,
+    pour pouvoir la photographier. Un toucher ou une touche ferme."""
+    import traceback
+    import pygame
+    lignes = traceback.format_exc().splitlines()[-18:]
+    try:
+        ecran = pygame.display.get_surface() or pygame.display.set_mode((1280, 720))
+        police = pygame.font.Font(None, 24)
+        while True:
+            for e in pygame.event.get():
+                if e.type in (pygame.QUIT, pygame.KEYDOWN, pygame.FINGERUP, pygame.MOUSEBUTTONUP):
+                    return
+            ecran.fill((30, 10, 10))
+            ecran.blit(police.render("Terra Divina a rencontré une erreur (photographiez cet écran) :", True, (255, 200, 120)), (20, 16))
+            for n, l in enumerate(lignes):
+                ecran.blit(police.render(l[:120], True, (240, 240, 240)), (20, 52 + n * 24))
+            pygame.display.flip()
+            pygame.time.wait(100)
+    except Exception:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

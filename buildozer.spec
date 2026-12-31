@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,ttf,txt
 source.exclude_dirs = .venv,dist,docs,captures,bin,.buildozer,android
 version = 0.3
-requirements = python3==3.11.13,hostpython3==3.11.13,pygame
+requirements = python3==3.11.13,hostpython3==3.11.13,pygame,pyjnius
 orientation = landscape
 fullscreen = 1
 icon.filename = %(source.dir)s/android/icone.png
