@@ -22,7 +22,7 @@ class Habitation:
 
 
 class Fidele:
-    __slots__ = ("id", "x", "y", "pop", "camp", "cible", "pause", "phase", "mode", "assaut")
+    __slots__ = ("id", "x", "y", "pop", "camp", "cible", "pause", "phase", "mode", "assaut", "duel", "t_coup")
 
     def __init__(self, ident, x, y, pop, camp, mode="libre"):
         self.id = ident
@@ -34,6 +34,8 @@ class Fidele:
         self.phase = (ident * 2.399) % 6.283
         self.mode = mode          # "libre", "appel" (rejoint le drapeau) ou "assaut"
         self.assaut = None        # habitation visée (i, j)
+        self.duel = None          # id de l'adversaire pendant un combat
+        self.t_coup = 0.0
 
 
 class Monde:
@@ -70,12 +72,12 @@ class Monde:
     def generer(self):
         r = self.rng
         bosses = [(r.uniform(N * .15, N * .85), r.uniform(N * .15, N * .85),
-                   r.uniform(2.5, 7), r.uniform(1.5, 5.5)) for _ in range(28)]
+                   r.uniform(2.5, 7), r.uniform(1.5, 5.5)) for _ in range(28 if self.ncamps < 2 else 46)]
         bosses += [(r.uniform(N * .3, N * .7), r.uniform(N * .3, N * .7),
                     r.uniform(9, 15), r.uniform(1, 2)) for _ in range(4)]
         for c in range(self.ncamps):            # une terre accueillante à chaque point de départ
             fx, fy = DEPARTS[c]
-            bosses.append((fx * N, fy * N, 6.5, 3.2))
+            bosses.append((fx * N, fy * N, 6.5, 3.2 if self.ncamps < 2 else 2.0))
         brut = [[0.0] * NV for _ in range(NV)]
         for i in range(NV):
             for j in range(NV):
@@ -83,8 +85,11 @@ class Monde:
                 for (cx, cy, rad, amp) in bosses:
                     d2 = (i - cx) ** 2 + (j - cy) ** 2
                     v += amp * math.exp(-d2 / (2 * rad * rad))
-                dc = max(abs(i - N / 2), abs(j - N / 2)) / (N * .5) * .55 + \
-                    math.hypot(i - N / 2, j - N / 2) / (N * .5) * .45
+                if self.ncamps > 1:             # duel : deux îles séparées par un bras de mer
+                    dc = min(self.distance_ile(i, j, c) for c in range(2))
+                else:
+                    dc = max(abs(i - N / 2), abs(j - N / 2)) / (N * .5) * .55 + \
+                        math.hypot(i - N / 2, j - N / 2) / (N * .5) * .45
                 v *= max(0.0, 1 - dc ** 2.4)
                 brut[i][j] = v + r.uniform(-.25, .25)
         if self.ncamps > 1:                     # duel : île symétrique (demi-tour), équitable pour les deux camps
@@ -99,6 +104,14 @@ class Monde:
         self.lisser()
         self.version += 1
         self.sales = None                       # None = tout redessiner
+
+    @staticmethod
+    def distance_ile(i, j, camp):
+        """0 au centre de l'île du camp, 1 sur son rivage (ellipse allongée en travers de la diagonale)."""
+        cx, cy = DEPARTS[camp][0] * N, DEPARTS[camp][1] * N
+        u = ((i - cx) + (j - cy)) / 1.4142          # vers l'autre île
+        v = ((i - cx) - (j - cy)) / 1.4142          # en travers
+        return math.hypot(u / (N * .265), v / (N * .36))
 
     def voisins(self, i, j):
         for di in (-1, 0, 1):
@@ -313,6 +326,26 @@ class Monde:
         return (a * (1 - fx) * (1 - fy) + b * fx * (1 - fy)
                 + c * fx * fy + d * (1 - fx) * fy)
 
+    def relies(self):
+        """True si un chemin à pied (sans eau) relie une habitation bleue à une habitation rouge."""
+        hb = self.habitations
+        depart = [(h.i, h.j) for h in hb.values() if h.camp == 0]
+        but = {(h.i, h.j) for h in hb.values() if h.camp == 1}
+        if not depart or not but:
+            return False
+        vus = set(depart)
+        pile = list(depart)
+        while pile:
+            i, j = pile.pop()
+            if (i, j) in but:
+                return True
+            for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1), (i + 1, j + 1), (i - 1, j - 1),
+                         (i + 1, j - 1), (i - 1, j + 1)):
+                if (a, b) not in vus and 0 <= a < N and 0 <= b < N and not self.eau(a, b):
+                    vus.add((a, b))
+                    pile.append((a, b))
+        return False
+
     # ------------------------------------------------------------ territoire
     def calculer_influence(self):
         for c in range(2):
@@ -445,6 +478,8 @@ class Monde:
             self.noyes[f.camp] += f.pop
             self.effets.append(("noyade", f.x, f.y, f.camp))
             return False
+        if f.duel is not None:                  # en plein combat : on ne bouge pas
+            return True
         if f.pause > 0:
             f.pause -= dt
             return True
@@ -475,6 +510,12 @@ class Monde:
                 self.verifier_habitations()
                 return False
             case = self.meilleure_case(f)
+            if case is None and self.ncamps > 1:   # plus de place pour bâtir : on part conquérir plus loin
+                cible = self.ennemi_proche(f.camp, f.x, f.y, 14)
+                if cible is not None:
+                    f.mode, f.assaut = "assaut", (cible.i, cible.j)
+                    f.cible = (cible.i + .5, cible.j + .5)
+                    return True
             if case is None:  # errance
                 for _ in range(8):
                     a, b = ci + self.rng.randint(-2, 2), cj + self.rng.randint(-2, 2)
@@ -503,51 +544,67 @@ class Monde:
             f.pause = self.rng.uniform(.1, .6)
         return True
 
-    def melees(self):
-        """Combats entre fidèles ennemis et regroupement des fidèles réunis au drapeau."""
+    def melees(self, dt):
+        """Combats entre fidèles ennemis (duels qui durent quelques secondes, coup après coup)
+        et regroupement des fidèles réunis au drapeau."""
+        par_id = {f.id: f for f in self.fideles}
+        # 1. les duels en cours
+        for f in self.fideles:
+            if f.duel is None or f.pop <= 0:
+                continue
+            g = par_id.get(f.duel)
+            if g is None or g.pop <= 0 or g.duel != f.id:
+                f.duel = None
+                continue
+            if f.id > g.id:                     # chaque duel n'est traité qu'une fois
+                continue
+            f.t_coup -= dt
+            if f.t_coup > 0:
+                continue
+            f.t_coup = self.rng.uniform(.28, .42)
+            degats = max(1, (f.pop + g.pop) // 12)
+            # le plus fort a plus de chances de toucher, sans que ce soit joué d'avance
+            touche = g if self.rng.random() < f.pop / (f.pop + g.pop) else f
+            touche.pop = max(0, touche.pop - degats)
+            self.effets.append(("coup", (f.x + g.x) / 2, (f.y + g.y) / 2, -1))
+            if touche.pop <= 0:
+                gagnant = g if touche is f else f
+                gagnant.duel = None
+                gagnant.pause = .4
+                gagnant.cible = None
+                self.effets.append(("combat", touche.x, touche.y, -1))
+        # 2. nouvelles rencontres et regroupements
         grille = {}
         for f in self.fideles:
-            grille.setdefault((int(f.x), int(f.y)), []).append(f)
-        morts = set()
+            if f.pop > 0:
+                grille.setdefault((int(f.x), int(f.y)), []).append(f)
         for f in self.fideles:
-            if f.id in morts or f.pop <= 0:
+            if f.pop <= 0:
                 continue
             ci, cj = int(f.x), int(f.y)
             for a in (ci - 1, ci, ci + 1):
                 for b in (cj - 1, cj, cj + 1):
                     for g in grille.get((a, b), ()):
-                        if g is f or g.id in morts or g.pop <= 0 or f.pop <= 0:
+                        if g is f or g.pop <= 0 or f.pop <= 0:
                             continue
                         d = abs(g.x - f.x) + abs(g.y - f.y)
-                        if g.camp != f.camp and d < .7:
-                            self.effets.append(("combat", (f.x + g.x) / 2, (f.y + g.y) / 2, -1))
-                            if f.pop > g.pop:
-                                f.pop -= g.pop
-                                g.pop = 0
-                            elif g.pop > f.pop:
-                                g.pop -= f.pop
-                                f.pop = 0
-                            else:
-                                f.pop = g.pop = 0
+                        if g.camp != f.camp and d < .7 and f.duel is None and g.duel is None:
+                            f.duel, g.duel = g.id, f.id
+                            f.t_coup = g.t_coup = .35
+                            f.cible = g.cible = None
                         elif (g.camp == f.camp and d < .35 and f.mode == g.mode == "appel"
-                              and f.pause > 0 and g.pause > 0):
+                              and f.duel is None and g.duel is None and f.pause > 0 and g.pause > 0):
                             f.pop += g.pop
                             g.pop = 0
-                    if f.pop <= 0:
-                        morts.add(f.id)
-                        break
-        for f in self.fideles:
-            if f.pop <= 0:
-                morts.add(f.id)
-        if morts:
-            self.fideles = [f for f in self.fideles if f.id not in morts]
+        if any(f.pop <= 0 for f in self.fideles):
+            self.fideles = [f for f in self.fideles if f.pop > 0]
 
     def maj(self, dt):
         self.temps += dt
         self.rng.shuffle(self.fideles)          # aucun camp n'agit toujours en premier (équité)
         self.fideles = [f for f in self.fideles if self.maj_fidele(f, dt)]
         if self.ncamps > 1:
-            self.melees()
+            self.melees(dt)
         nb = [0, 0]
         for f in self.fideles:
             nb[f.camp] += 1
@@ -603,7 +660,8 @@ class Monde:
             "gag": self.gagnant,
             "ral": [None if r is None else [round(r[0], 2), round(r[1], 2), round(r[2], 1)] for r in self.ralliement],
             "hab": [[h.i, h.j, h.pop, h.niveau, h.camp] for h in self.habitations.values()],
-            "fid": [[f.id, round(f.x, 3), round(f.y, 3), f.pop, f.camp, f.mode == "appel"] for f in self.fideles],
+            "fid": [[f.id, round(f.x, 3), round(f.y, 3), f.pop, f.camp, f.mode == "appel", f.duel is not None]
+                    for f in self.fideles],
             "nc": self.ncamps,
             "tps": round(self.temps, 1),
             "inf": self.limite_influence,
@@ -637,6 +695,9 @@ class Monde:
             hab = Habitation(int(i), int(j), int(pop), int(camp) & 1)
             hab.niveau = int(clamp(niv, 0, len(NIVEAUX) - 1))
             self.habitations[(hab.i, hab.j)] = hab
-        self.fideles = [Fidele(int(k), float(x), float(y), int(p), int(c) & 1, "appel" if a else "libre")
-                        for k, x, y, p, c, a in d["fid"]]
+        self.fideles = []
+        for k, x, y, p, c, a, duel in d["fid"]:
+            f = Fidele(int(k), float(x), float(y), int(p), int(c) & 1, "appel" if a else "libre")
+            f.duel = -1 if duel else None
+            self.fideles.append(f)
         self.calculer_influence()

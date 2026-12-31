@@ -12,7 +12,7 @@ from .monde import Monde
 from .ia import IA
 from .musique import Musique
 from . import reseau
-from .rendu import Rendu, iso, inverse_iso, MER_PROFONDE, teinte, melange, sprite_habitation
+from .rendu import Rendu, iso, inverse_iso, MER_PROFONDE, teinte, melange, sprite_habitation, rang_force, RANGS
 from .interface import (panneau, texte, titre_dore, icone_flamme, icone_peuple, icone_maison, icone_pouvoir,
                         Bouton, Saisie, OR, OR_SOMBRE, TEXTE, GRIS)
 
@@ -142,6 +142,8 @@ class Partie:
         self.cam.centrer(*iso(fx * N, fy * N, 3))
         self.version_envoyee = -1
         self.kc = (int(fx * N), int(fy * N))
+        if self.mode in ("solo", "hote", "client"):
+            self.dire("Deux îles : élevez la terre dans la mer pour jeter un pont vers l'ennemi", OR, 9)
 
     def dire(self, txt, col=OR, duree=3.5):
         self.messages = [m for m in self.messages if m[0] != txt][-3:]
@@ -400,6 +402,33 @@ class Partie:
             self.cam.y += ddy * f / z
             self.cam.borner()
 
+    def ecran_de(self, x, y):
+        """Coordonnées monde (cases) -> position à l'écran."""
+        px, py = iso(x, y, self.monde.altitude(x, y))
+        return (px - self.cam.x) * self.cam.zoom, (py - self.cam.y) * self.cam.zoom
+
+    def fidele_sous(self):
+        """Fidèle sous la souris ou sous le curseur clavier (pour sa jauge de force)."""
+        if self.clavier and self.kc:
+            i, j = self.kc
+            px, py = iso(i, j, self.monde.h[i][j])
+            mx, my = (px - self.cam.x) * self.cam.zoom, (py - self.cam.y) * self.cam.zoom
+        else:
+            if not pygame.mouse.get_focused():
+                return None
+            mx, my = pygame.mouse.get_pos()
+            if self.survol_interface((mx, my)):
+                return None
+        pos = self.positions_affichees()
+        best, bd = None, (18 * max(1.0, self.cam.zoom)) ** 2
+        for f in self.monde.fideles:
+            x, y = pos.get(f.id, (f.x, f.y)) if pos else (f.x, f.y)
+            sx, sy = self.ecran_de(x, y)
+            d = (sx - mx) ** 2 + (sy - 12 * self.cam.zoom - my) ** 2
+            if d < bd:
+                best, bd = f, d
+        return best
+
     def point_vise(self):
         """Sommet visé : curseur clavier ou souris (None si la souris est sur l'interface)."""
         if self.clavier:
@@ -581,7 +610,10 @@ class Partie:
             if s:
                 permis = m.peut_agir(self.camp, *s) if self.outil == MODELER else True
                 curseur = (s[0], s[1], self.outil, permis, self.camp)
+        f = self.fidele_sous() if self.mode != "demo" else None
+        self.survole = f
         self.compositeur.dessiner(ecran, self.rendu, self.cam, self.rendu.decalage_secousse(self.t), monde=m, t=self.t,
+                                  selection=f.id if f else None,
                                   positions=self.positions_affichees(), curseur=curseur, camp_local=self.camp,
                                   territoire=self.territoire and self.mode != "demo")
 
@@ -673,7 +705,18 @@ class Partie:
         pygame.draw.rect(ecran, (255, 255, 255), cadre, 1)
         # ---- bulle d'information
         hab = None
-        if self.clavier and self.kc:
+        f = getattr(self, "survole", None)
+        if f is not None:
+            nom = RANGS[rang_force(f.pop)]
+            etat = " · au combat !" if f.duel is not None else ""
+            txt = f"{nom} {['bleu', 'rouge'][f.camp]} · force {f.pop}{etat}"
+            sx, sy = self.ecran_de(f.x, f.y)
+            largeur = 18 + len(txt) * 7
+            bx = clamp(sx + 16, 0, W - largeur)
+            by = clamp(sy + 10, 70, H - 120)
+            panneau(ecran, pygame.Rect(bx, by, largeur, 26), 225)
+            texte(ecran, txt, (bx + 9, by + 5), 13, TEXTE)
+        elif self.clavier and self.kc:
             i, j = self.kc
             for a, b in ((i, j), (i - 1, j), (i, j - 1), (i - 1, j - 1)):
                 hab = m.habitations.get((a, b))

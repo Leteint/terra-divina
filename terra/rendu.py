@@ -5,7 +5,7 @@ import random
 
 import pygame
 
-from .regles import (N, MAXH, TW, TH, HS, ORIGINE_X, ORIGINE_Y, SURF_W, SURF_H,
+from .regles import (NIVEAUX, N, MAXH, TW, TH, HS, ORIGINE_X, ORIGINE_Y, SURF_W, SURF_H,
                      CAMPS, RAYON_SEISME, clamp)
 
 NV = N + 1
@@ -218,26 +218,138 @@ def sprite_habitation(niveau, camp):
     return c.s
 
 
-def sprites_fidele(camp):
-    """4 images de marche + 1 de porte-drapeau, ancre en (8, 20)."""
+RANGS = ["Vagabond", "Paysan", "Milicien", "Chevalier", "Prince"]
+
+
+def rang_force(pop):
+    """Apparence d'un fidèle selon sa force (mêmes seuils que les capacités des habitations)."""
+    for k, (_, _, cap) in enumerate(NIVEAUX[:4]):
+        if pop <= cap:
+            return k
+    return 4
+
+
+def dessiner_perso(s, rang, camp, pas, rebond, attaque):
+    """Un personnage sur une surface 20×32, pieds en (10, 28). attaque : None, 0 (arme levée) ou 1 (frappe)."""
     coul, sombre = CAMPS[camp][1], CAMPS[camp][2]
-    images = []
-    for k in range(4):
-        s = pygame.Surface((16, 24), pygame.SRCALPHA)
-        pygame.draw.ellipse(s, (0, 0, 0, 70), (3, 18, 10, 4))
-        pas = (0, 1, 0, -1)[k]
-        rebond = 1 if k % 2 else 0
-        y0 = 20 - rebond
-        pygame.draw.line(s, (60, 44, 34), (7, y0 - 5), (7 - pas, y0), 2)       # jambes
-        pygame.draw.line(s, (60, 44, 34), (9, y0 - 5), (9 + pas, y0), 2)
-        pygame.draw.rect(s, coul, (5, y0 - 11, 6, 7), border_radius=1)          # tunique
-        pygame.draw.rect(s, sombre, (8, y0 - 11, 3, 7), border_top_right_radius=1)
-        pygame.draw.line(s, (90, 60, 36), (5, y0 - 6), (10, y0 - 6), 1)         # ceinture
-        pygame.draw.line(s, (236, 200, 164), (5, y0 - 10), (4 + pas, y0 - 6), 1)  # bras
-        pygame.draw.circle(s, (240, 206, 170), (8, y0 - 14), 3)                 # tête
-        pygame.draw.arc(s, (84, 56, 36), (5, y0 - 17, 6, 5), 0.2, 2.9, 2)       # cheveux
-        images.append(s)
-    return images
+    peau, peau_s = (240, 206, 170), (214, 176, 140)
+    ligne, rect, cercle, poly = pygame.draw.line, pygame.draw.rect, pygame.draw.circle, pygame.draw.polygon
+    pygame.draw.ellipse(s, (0, 0, 0, 70), (4, 25, 12, 5))
+    taille = (0, 1, 1, 2, 3)[rang]                 # les puissants sont un peu plus grands
+    y0 = 28 - rebond
+    yh = y0 - 6 - taille                           # hanches
+    yt = yh - 7 - taille                           # haut du buste
+    cx = 10
+    # ---- cape du prince, derrière tout le reste
+    if rang == 4:
+        poly(s, sombre, [(cx - 3, yt + 1), (cx + 3, yt + 1), (cx + 6, y0 - 1), (cx - 6, y0 - 1)])
+        ligne(s, coul, (cx - 5, y0 - 2), (cx + 5, y0 - 2), 1)
+    # ---- jambes
+    jambes = {0: (122, 104, 84), 1: (104, 78, 50), 2: (80, 60, 42), 3: (150, 154, 164), 4: (236, 228, 214)}[rang]
+    ligne(s, jambes, (cx - 1, yh), (cx - 1 - pas, y0), 2)
+    ligne(s, jambes, (cx + 1, yh), (cx + 1 + pas, y0), 2)
+    if rang >= 3:                                  # bottes
+        ligne(s, (60, 44, 34), (cx - 2 - pas, y0), (cx - pas, y0), 2)
+        ligne(s, (60, 44, 34), (cx + pas, y0), (cx + 2 + pas, y0), 2)
+    # ---- buste
+    if rang == 0:                                  # haillons rapiécés, dos voûté
+        poly(s, (118, 104, 86), [(cx - 3, yt + 1), (cx + 3, yt), (cx + 4, yh + 1), (cx - 1, yh + 2), (cx - 3, yh)])
+        rect(s, (96, 84, 70), (cx + 1, yt + 2, 2, 3))
+        s.set_at((cx - 2, yh), coul)                # un reste de tissu aux couleurs du camp
+        s.set_at((cx - 1, yh), coul)
+        s.set_at((cx - 2, yh - 1), coul)
+    elif rang == 3:                                # cotte de mailles + tabard aux couleurs du camp
+        rect(s, (168, 172, 182), (cx - 4, yt, 8, yh - yt + 1), border_radius=2)
+        rect(s, coul, (cx - 2, yt + 1, 4, yh - yt + 1))
+        ligne(s, (250, 230, 120), (cx, yt + 2), (cx, yt + 5), 1)
+        ligne(s, (250, 230, 120), (cx - 1, yt + 3), (cx + 1, yt + 3), 1)
+    elif rang == 4:                                # pourpoint brodé d'or
+        rect(s, (250, 244, 232), (cx - 3, yt, 6, yh - yt + 1), border_radius=1)
+        rect(s, coul, (cx - 3, yt, 2, yh - yt + 1))
+        rect(s, coul, (cx + 1, yt, 2, yh - yt + 1))
+        ligne(s, (236, 192, 70), (cx - 3, yh - 1), (cx + 2, yh - 1), 1)
+        ligne(s, (236, 192, 70), (cx, yt), (cx, yh - 1), 1)
+    else:                                          # tunique
+        rect(s, coul, (cx - 3, yt, 6, yh - yt + 1), border_radius=1)
+        rect(s, sombre, (cx, yt, 3, yh - yt + 1), border_top_right_radius=1)
+        ligne(s, (90, 60, 36), (cx - 3, yh - 2), (cx + 2, yh - 2), 1)
+    # ---- tête
+    ty = yt - 3
+    tx = cx + (1 if rang == 0 else 0)
+    cercle(s, peau, (tx, ty), 3)
+    s.set_at((tx + 1, ty), (60, 40, 30))
+    if rang == 0:                                  # tignasse et barbe de plusieurs jours
+        pygame.draw.arc(s, (70, 60, 52), (tx - 3, ty - 4, 7, 6), 0.0, 3.3, 2)
+        ligne(s, (120, 100, 84), (tx - 1, ty + 2), (tx + 2, ty + 2), 1)
+    elif rang == 1:                                # chapeau de paille
+        pygame.draw.ellipse(s, (226, 196, 110), (tx - 5, ty - 3, 10, 3))
+        rect(s, (206, 172, 90), (tx - 2, ty - 5, 5, 3), border_radius=1)
+    elif rang == 2:                                # bonnet de cuir
+        pygame.draw.arc(s, (120, 80, 46), (tx - 3, ty - 4, 7, 6), 0.0, 3.2, 3)
+    elif rang == 3:                                # heaume
+        rect(s, (178, 182, 192), (tx - 3, ty - 4, 7, 7), border_radius=2)
+        ligne(s, (60, 60, 70), (tx - 1, ty), (tx + 3, ty), 1)
+        ligne(s, coul, (tx, ty - 5), (tx, ty - 7), 2)          # plumet
+    else:                                          # couronne
+        pygame.draw.arc(s, (226, 190, 120), (tx - 3, ty - 4, 7, 6), 0.3, 2.8, 1)
+        poly(s, (246, 204, 60), [(tx - 3, ty - 3), (tx - 3, ty - 6), (tx - 1, ty - 4), (tx, ty - 7),
+                                 (tx + 1, ty - 4), (tx + 3, ty - 6), (tx + 3, ty - 3)])
+        s.set_at((tx, ty - 4), (220, 40, 60))
+    # ---- bras et objet porté
+    epaule = (cx + 3, yt + 1)
+    if attaque is None:
+        main = (cx + 4 - pas, yt + 6)
+    elif attaque == 0:
+        main = (cx + 5, yt - 3)
+    else:
+        main = (cx + 7, yt + 3)
+    if rang == 0:                                  # baluchon sur l'épaule
+        ligne(s, (110, 80, 50), (cx - 5, yt - 3), (cx + 3, yt + 3), 1)
+        cercle(s, (160, 140, 110), (cx - 5, yt - 3), 2)
+        ligne(s, peau_s, epaule, (cx + 2, yt + 4), 1)
+        if attaque is not None:                    # même un vagabond se défend… avec les poings
+            ligne(s, peau_s, epaule, main, 1)
+        return
+    ligne(s, peau_s if rang < 3 else (168, 172, 182), epaule, main, 2 if rang >= 3 else 1)
+    if rang == 1:                                  # fourche
+        bout = (main[0] + (3 if attaque == 1 else 0), main[1] - (9 if attaque is None else 7))
+        ligne(s, (130, 96, 56), (main[0], main[1] + 3), bout, 1)
+        ligne(s, (150, 150, 150), (bout[0] - 1, bout[1]), (bout[0] + 1, bout[1]), 1)
+        s.set_at((bout[0] - 1, bout[1] - 1), (150, 150, 150))
+        s.set_at((bout[0] + 1, bout[1] - 1), (150, 150, 150))
+    elif rang == 2:                                # lance
+        bout = (main[0] + (6 if attaque == 1 else 1), main[1] - (11 if attaque != 1 else 3))
+        ligne(s, (120, 86, 50), (main[0] - (2 if attaque == 1 else 0), main[1] + 4), bout, 1)
+        cercle(s, (200, 204, 214), bout, 1)
+    else:                                          # épée (et bouclier pour le chevalier)
+        if attaque == 1:
+            pointe = (main[0] + 6, main[1] + 1)
+        elif attaque == 0:
+            pointe = (main[0] + 1, main[1] - 8)
+        else:
+            pointe = (main[0] + 1, main[1] - 7)
+        ligne(s, (226, 230, 240), main, pointe, 1)
+        ligne(s, (236, 192, 70), (main[0] - 1, main[1]), (main[0] + 1, main[1]), 1)
+        if rang == 3:
+            pygame.draw.ellipse(s, coul, (cx - 7, yt + 1, 6, 8))
+            pygame.draw.ellipse(s, (236, 236, 240), (cx - 7, yt + 1, 6, 8), 1)
+            ligne(s, (236, 236, 240), (cx - 4, yt + 2), (cx - 4, yt + 7), 1)
+
+
+def sprites_fidele(camp):
+    """Pour chaque rang : 4 images de marche + 2 de combat (arme levée, frappe), ancre en (10, 28)."""
+    tous = []
+    for rang in range(5):
+        images = []
+        for k in range(6):
+            s = pygame.Surface((20, 32), pygame.SRCALPHA)
+            if k < 4:
+                dessiner_perso(s, rang, camp, (0, 1, 0, -1)[k], 1 if k % 2 else 0, None)
+            else:
+                dessiner_perso(s, rang, camp, 1 - (k - 4) * 2, 0, k - 4)
+            images.append(s)
+        tous.append(images)
+    return tous
 
 
 def sprites_arbres():
@@ -311,7 +423,8 @@ class Rendu:
         self.secousse = 0.0
         self.anneaux = []               # (x, y, rayon max, vie, durée, couleur)
         self.cache_hab = {}
-        self.fideles_img = [[convertir(i) for i in sprites_fidele(c)] for c in (0, 1)]
+        self.fideles_img = [[[convertir(i) for i in rang] for rang in sprites_fidele(c)] for c in (0, 1)]
+        self.fideles_miroir = [[pygame.transform.flip(i, True, False) for i in rang[4:]] for rang in self.fideles_img[1]]
         arbres, rochers = sprites_arbres()
         self.img_arbres = [convertir(i) for i in arbres]
         self.img_rochers = [convertir(i) for i in rochers]
@@ -514,6 +627,14 @@ class Rendu:
                     v = 30 + rng() * 50
                     self.particules.append(Particule(sx, sy - 6, math.cos(a) * v, math.sin(a) * v * .6 - 20, .45,
                                                      (255, 236, 150) if rng() < .6 else (255, 255, 255), 1.6, 60))
+            elif typ == "coup":            # un coup porté pendant un duel : étincelles + poussière
+                for _ in range(4):
+                    a = rng() * 6.28
+                    v = 25 + rng() * 35
+                    self.particules.append(Particule(sx, sy - 12, math.cos(a) * v, math.sin(a) * v * .5 - 25, .3,
+                                                     (255, 244, 190) if rng() < .7 else (255, 255, 255), 1.3, 80))
+                self.particules.append(Particule(sx + (rng() - .5) * 8, sy - 2, (rng() - .5) * 16, -8, .5,
+                                                 (176, 160, 130), 2.6))
             elif typ == "prise":
                 col = CAMPS[camp][1]
                 for _ in range(18):
@@ -623,8 +744,18 @@ class Rendu:
             self.cache_hab[cle] = (convertir(img.subsurface(r).copy()), r.x - 52, r.y - 80)
         return self.cache_hab[cle]
 
+    def jauge(self, s, x, y, pop, camp):
+        """Jauge de force au-dessus d'un fidèle (pleine à 40, la force d'un château)."""
+        w = 26
+        r = pygame.Rect(int(x - w / 2), int(y), w, 5)
+        pygame.draw.rect(s, (12, 14, 24), r.inflate(2, 2))
+        pygame.draw.rect(s, (60, 60, 70), r)
+        pygame.draw.rect(s, melange(CAMPS[camp][1], (255, 255, 255), .2), (r.x, r.y, max(1, int(w * min(1, pop / 40))), 5))
+        ch = self.chiffre(pop)
+        s.blit(ch, (x - ch.get_width() // 2, y - ch.get_height() - 1))
+
     def dessiner(self, monde, t, cible, origine, positions=None, curseur=None, camp_local=0, territoire=True,
-                 nuages=True, zoom=1.0):
+                 nuages=True, zoom=1.0, selection=None):
         """Dessine à l'échelle 1, sur `cible`, la partie du monde dont le coin haut-gauche est `origine`."""
         self.maj_terrain(monde)
         s = cible
@@ -681,15 +812,20 @@ class Rendu:
                 img, dx, dy = self.habitation(o.niveau, o.camp)
                 blit(img, (sx + dx, sy + dy))
             elif typ == 2:
-                imgs = self.fideles_img[o.camp]
-                k = int(t * 8 + o.phase) % 4 if o.pause <= 0 or positions else 0
-                blit(imgs[k], (sx - 8, sy - 20))
-                if o.pop >= 5:              # porte-étendard pour les groupes nombreux
-                    ligne(s, (78, 58, 40), (sx + 4, sy - 4), (sx + 4, sy - 22), 1)
-                    pygame.draw.polygon(s, CAMPS[o.camp][1], [(sx + 5, sy - 22), (sx + 12, sy - 20), (sx + 5, sy - 17)])
-                if o.pop >= 5 or (o.pop >= 3 and zoom >= 1.5):
+                rang = rang_force(o.pop)
+                imgs = self.fideles_img[o.camp][rang]
+                if o.duel is not None:          # combat : on lève l'arme, on frappe
+                    k = 4 + int(t * 6 + o.phase) % 2
+                    img = imgs[k] if o.camp == 0 else self.fideles_miroir[rang][k - 4]
+                    blit(img, (sx - 10 + (2 if o.camp else -2), sy - 28))
+                else:
+                    k = int(t * 8 + o.phase) % 4 if o.pause <= 0 or positions else 0
+                    blit(imgs[k], (sx - 10, sy - 28))
+                if o.id == selection:
+                    self.jauge(s, sx, sy - 36 - rang, o.pop, o.camp)
+                elif zoom >= 1.5 and o.pop >= 7:
                     ch = self.chiffre(o.pop)
-                    blit(ch, (sx - ch.get_width() // 2, sy - 32))
+                    blit(ch, (sx - ch.get_width() // 2, sy - 40 - rang))
             else:                           # drapeau de ralliement
                 coul, sombre = CAMPS[o][1], CAMPS[o][2]
                 ligne(s, (70, 50, 34), (sx, sy), (sx, sy - 34), 2)

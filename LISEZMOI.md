@@ -23,7 +23,7 @@ Ports utilisés :
 - TCP 47810 pour la partie ;
 - UDP 47811 pour que la partie apparaisse seule dans la liste.
 
-Sous Windows, accepter la demande du pare-feu au premier « Héberger ».
+Sous Windows, accepter la demande du pare-feu (« Autoriser l'accès », réseaux privés) la première fois. Si la partie n'apparaît pas seule dans la liste, taper l'adresse IP de l'hôte.
 
 Avec Tailscale, on peut aussi jouer entre deux sites : il suffit de taper l'adresse 100.x de l'hôte. Dans ce cas, la partie n'apparaît pas seule dans la liste.
 
@@ -47,10 +47,13 @@ La musique est composée par le jeu lui-même (nappes d'accords et harpe en ré 
 - Les fidèles bâtissent sur une case plate. Plus la terrasse plate est grande, plus l'habitation grandit : tente, hutte, maison, manoir, puis château.
 - Une habitation pleine envoie des colons fonder plus loin. Si un ennemi est proche, ils vont l'attaquer.
 - Un groupe plus nombreux qu'une habitation ennemie la conquiert.
+- L'apparence d'un fidèle dépend de sa force : vagabond, paysan, milicien, chevalier, prince. En le survolant (souris ou curseur clavier), on voit sa jauge de force.
+- Deux fidèles ennemis qui se croisent se battent en duel, coup après coup : le plus fort a plus de chances de l'emporter.
 - On ne peut modeler que sur son territoire : les pointillés autour de ses habitations et de ses fidèles.
 - **Séisme** : la terre se déforme autour du point visé et les habitations touchées s'écroulent.
 - **Appel aux armes** : on plante un drapeau. Les fidèles et la moitié des habitants s'y rassemblent. Si le drapeau est planté sur l'ennemi, ils l'attaquent.
-- La partie est gagnée quand le peuple adverse a disparu. En duel, l'île est symétrique, donc équitable.
+- En duel, chaque peuple part de sa propre île, séparée de l'autre par un bras de mer : élever la terre dans la mer construit un pont. Les deux îles sont symétriques, donc équitables.
+- La partie est gagnée quand le peuple adverse a disparu.
 
 ## Pour développer
 

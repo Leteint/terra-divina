@@ -1,7 +1,7 @@
 """Réglages et constantes de Terra Divina."""
 
 # ---------------------------------------------------------------- monde
-N = 56                      # taille de l'île en cases
+N = 72                      # taille de la carte en cases
 MAXH = 8                    # altitude maximale
 TW, TH, HS = 32, 16, 8      # largeur / hauteur d'une case iso, hauteur d'un niveau (pixels)
 
@@ -48,12 +48,12 @@ CAMPS = [  # (nom, couleur principale, couleur sombre, couleur de toit)
     ("Bleu", (66, 118, 236), (34, 60, 140), (70, 92, 150)),
     ("Rouge", (222, 64, 52), (120, 30, 26), (172, 62, 44)),
 ]
-DEPARTS = [(.27, .27), (.73, .73)]   # positions de départ (fraction de l'île)
+DEPARTS = [(.28, .28), (.72, .72)]   # centres des deux îles (fraction de la carte)
 
 # ---------------------------------------------------------------- réseau local
 PORT_TCP = 47810
 PORT_UDP = 47811            # annonce des parties sur le réseau local
-VERSION_PROTO = 2
+VERSION_PROTO = 3
 CADENCE_RESEAU = 1 / 15     # l'hôte envoie l'état du monde 15 fois par seconde
 
 

@@ -21,18 +21,32 @@ class IA:
         self.t = 1.5
         self.t_attaque = paix + self.rng.uniform(0, 30)
         self.t_seisme = paix + self.rng.uniform(60, 120) / self.agressivite
+        self.relie = False            # un chemin à pied mène-t-il à l'ennemi ?
+        self.t_relie = 0.0
 
     def maj(self, dt):
         m = self.monde
         self.t -= dt
         self.t_attaque -= dt
         self.t_seisme -= dt
+        self.t_relie -= dt
         if self.t > 0 or m.gagnant is not None:
             return
         self.t = self.delai * self.rng.uniform(.7, 1.3)
         c = self.camp
         mes_hab = [h for h in m.habitations.values() if h.camp == c]
-        if self.t_attaque <= 0 and self.attaquer(mes_hab):
+        if self.t_relie <= 0:
+            self.t_relie = 4.0
+            self.relie = m.relies()
+            riche = m.foi[c] - self.reserve
+            if self.niveau != "facile" and riche > 250:     # trop de foi qui dort : on presse l'offensive
+                self.t_attaque = min(self.t_attaque, 8)
+                self.t_seisme = min(self.t_seisme, 12)
+        # deux îles : jeter un pont vers l'ennemi quand la paix touche à sa fin
+        if not self.relie and m.ncamps > 1 and self.t_attaque < 90 and self.rng.random() < .3 + .2 * self.agressivite:
+            if self.pont():
+                return
+        if self.t_attaque <= 0 and self.relie and self.attaquer(mes_hab):
             return
         if self.t_seisme <= 0 and self.niveau != "facile" and self.seisme():
             return
@@ -47,11 +61,12 @@ class IA:
         force = sum(h.pop // 2 for h in mes_hab if h.pop >= 4) + \
             sum(f.pop for f in m.fideles if f.camp == c)
         cibles = []
+        ecrasant = sum(h.pop for h in mes_hab) > 6 * max(1, sum(g.pop for g in m.habitations.values() if g.camp != c))
         for h in m.habitations.values():
             if h.camp == c:
                 continue
             dist = min(math.hypot(h.i - a.i, h.j - a.j) for a in mes_hab)
-            if dist <= 16:
+            if dist <= (16 if m.ncamps < 2 else 30) or ecrasant:
                 cibles.append((h.pop + dist * .5, h))
         if not cibles:
             self.t_attaque = 20
@@ -69,7 +84,8 @@ class IA:
         cout = POUVOIRS[SEISME][1]
         if m.foi[c] < cout + 60:
             return False
-        grandes = [h for h in m.habitations.values() if h.camp != c and h.niveau >= 3]
+        seuil = 3 if m.foi[c] < 400 else 1
+        grandes = [h for h in m.habitations.values() if h.camp != c and h.niveau >= seuil]
         if not grandes:
             self.t_seisme = 30
             return False
@@ -84,6 +100,30 @@ class IA:
         m.seisme(c, best.i, best.j)
         self.t_seisme = self.rng.uniform(100, 160) / self.agressivite
         return True
+
+    def pont(self):
+        """Élève, dans son territoire, le sommet marin le plus proche de l'ennemi."""
+        m, c = self.monde, self.camp
+        if m.foi[c] < self.reserve + 4:
+            return False
+        ennemis = [h for h in m.habitations.values() if h.camp != c]
+        if ennemis:
+            ex = sum(h.i for h in ennemis) / len(ennemis)
+            ey = sum(h.j for h in ennemis) / len(ennemis)
+        else:
+            from .regles import DEPARTS
+            ex, ey = DEPARTS[1 - c][0] * N, DEPARTS[1 - c][1] * N
+        meilleurs = []
+        inf = m.influence[c]
+        for a in range(1, N):
+            for b in range(1, N):
+                if m.h[a][b] == 0 and inf[a * (N + 1) + b]:
+                    meilleurs.append((math.hypot(a - ex, b - ey) + self.rng.random() * .8, a, b))
+        meilleurs.sort()
+        for _, a, b in meilleurs[:4]:
+            if m.agir(c, a, b, 1) is None:
+                return True
+        return False
 
     # ------------------------------------------------------------ terrassement
     def aplanir(self, mes_hab):

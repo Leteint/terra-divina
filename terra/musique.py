@@ -18,8 +18,9 @@ def freq(note):
     return LA4 * 2 ** ((note - 69) / 12)
 
 
-# Ré mineur : i – VI – III – VII (Rém, Si♭, Fa, Do)
-ACCORDS = [(50, 53, 57), (46, 50, 53), (53, 57, 60), (48, 52, 55)]
+# Ré mineur : i – VI – III – VII (Rém, Si♭, Fa, Do), accords « ouverts » (tierce et quinte à l'octave
+# supérieure) : des tierces serrées dans le grave sonnent boueuses et grondent
+ACCORDS = [(50, 57, 65), (46, 53, 62), (53, 60, 69), (48, 55, 64)]
 BASSES = [38, 34, 41, 36]
 GAMME = [62, 65, 67, 69, 72, 74, 77, 79, 81]      # ré mineur pentatonique, ré4 → la5
 TEMPS = .75                                      # durée d'un temps (80 à la noire)
@@ -33,6 +34,7 @@ class Musique:
         self.volume = .55
         self.sons = {}
         self.nappe = []          # canaux de l'accord en cours
+        self.basse = None
         self.t = 0.0
         self.demi = -1           # compteur de demi-temps
         self.rng = random.Random()
@@ -62,14 +64,19 @@ class Musique:
         return pygame.mixer.Sound(buffer=a.tobytes())
 
     def boucle_nappe(self, note):
-        """1 s de son tenu, nombre entier de périodes pour boucler sans clic ; l'enveloppe est faite par le mélangeur."""
+        """2 s de son tenu, nombre entier de périodes pour boucler sans clic ; l'enveloppe est faite par le mélangeur.
+
+        Fréquences au demi-hertz près (moins de 4 centièmes de ton d'écart), désaccord très lent (0,5 Hz)
+        et plus faible dans le grave, pour éviter le battement qui « ronronne »."""
         sr = self.freq
-        f1 = round(freq(note))
-        f2 = f1 + 1                     # léger désaccord : battement lent, effet « chœur »
+        L = 2 * sr
+        f1 = round(freq(note) * 2) / 2
+        f2 = f1 + .5
         f3 = 2 * f1
+        mix2 = .14 if note < 52 else .30
         w1, w2, w3 = (2 * math.pi * f / sr for f in (f1, f2, f3))
-        return self.son([.42 * math.sin(w1 * n) + .36 * math.sin(w2 * n) + .10 * math.sin(w3 * n)
-                         for n in range(sr)])
+        return self.son([.55 * math.sin(w1 * n) + mix2 * math.sin(w2 * n) + .06 * math.sin(w3 * n)
+                         for n in range(L)])
 
     def pincement(self, note, duree=1.8, brillance=1.0):
         sr = self.freq
@@ -92,7 +99,7 @@ class Musique:
                     if ("n", note) not in self.sons:
                         self.sons[("n", note)] = self.boucle_nappe(note)
             for note in BASSES:
-                self.sons[("b", note)] = self.pincement(note, 2.6, .5)
+                self.sons[("b", note)] = self.pincement(note, 2.2, .35)
             for note in GAMME:
                 self.sons[("m", note)] = self.pincement(note, 1.9)
             self.prete = True
@@ -122,7 +129,7 @@ class Musique:
         s = self.sons.get(cle)
         if s is None:
             return None
-        c = s.play(loops=-1 if cle[0] == "n" else 0, fade_ms=2600 if cle[0] == "n" else 0)
+        c = s.play(loops=-1 if cle[0] == "n" else 0, fade_ms=1500 if cle[0] == "n" else 0)
         if c:
             c.set_volume(volume * self.volume)
         return c
@@ -135,17 +142,22 @@ class Musique:
             self.demi += 1
             self.demi_temps(self.demi)
 
+    def frapper_basse(self, note, volume):
+        if self.basse is not None:
+            self.basse.fadeout(150)
+        self.basse = self.jouer(("b", note), volume)
+
     def demi_temps(self, d):
         mesure, pos = divmod(d, 16)          # un accord = 8 temps = 16 demi-temps
         k = mesure % 4
         acc = ACCORDS[k]
         if pos == 0:
             for c in self.nappe:
-                c.fadeout(3000)
-            self.nappe = [c for c in (self.jouer(("n", n), .16) for n in acc) if c]
-            self.jouer(("b", BASSES[k]), .34)
+                c.fadeout(1200)        # fondu court : l'accord précédent ne frotte pas contre le suivant
+            self.nappe = [c for c in (self.jouer(("n", n), v) for n, v in zip(acc, (.15, .12, .10))) if c]
+            self.frapper_basse(BASSES[k], .30)
         elif pos == 8 and self.rng.random() < .5:
-            self.jouer(("b", BASSES[k]), .22)
+            self.frapper_basse(BASSES[k], .18)
         # la mélodie se tait un accord sur quatre, et pendant le tout premier
         if mesure == 0 or mesure % 4 == 3 and (mesure // 4) % 2:
             return
