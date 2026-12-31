@@ -10,6 +10,7 @@ from .regles import (N, W, H, FPS, MAXH, ZOOM_MIN, ZOOM_MAX, SURF_W, SURF_H, CAM
                      POUVOIRS, MODELER, SEISME, APPEL, NIVEAUX, CADENCE_RESEAU, PORT_TCP, clamp)
 from .monde import Monde
 from .ia import IA
+from .musique import Musique
 from . import reseau
 from .rendu import Rendu, iso, inverse_iso, MER_PROFONDE, teinte, melange, sprite_habitation
 from .interface import (panneau, texte, titre_dore, icone_flamme, icone_peuple, icone_maison, icone_pouvoir,
@@ -18,10 +19,14 @@ from .interface import (panneau, texte, titre_dore, icone_flamme, icone_peuple, 
 ROUGE_ERREUR = (255, 120, 100)
 VERT = (150, 230, 140)
 DESCRIPTIONS = [
-    "Clic gauche : élever · clic droit : abaisser (maintenir pour répéter)",
-    "Clic : la terre tremble autour du point visé (détruit les habitations)",
-    "Clic : plantez le drapeau — vos fidèles s'y rassemblent et attaquent l'ennemi proche",
+    "Clic gauche ou E : élever · clic droit ou A : abaisser · R : aplanir autour",
+    "Clic ou Entrée : la terre tremble autour du point visé (détruit les habitations)",
+    "Clic ou Entrée : plantez le drapeau — vos fidèles s'y rassemblent et attaquent",
 ]
+DIRECTIONS = {   # touche -> déplacement à l'écran (dx, dy)
+    pygame.K_LEFT: (-1, 0), pygame.K_q: (-1, 0), pygame.K_RIGHT: (1, 0), pygame.K_d: (1, 0),
+    pygame.K_UP: (0, -1), pygame.K_z: (0, -1), pygame.K_DOWN: (0, 1), pygame.K_s: (0, 1),
+}
 
 
 # ====================================================================== caméra
@@ -106,6 +111,12 @@ class Partie:
         self.perdu = False
         self.gagnant_vu = None
         self.t_fin = 0.0
+        self.clavier = False                # True : on vise avec le curseur clavier, pas la souris
+        self.kc = None                      # sommet visé au clavier
+        self.t_dep = 0.0                    # répétition des déplacements du curseur
+        self.t_act = 0.0                    # répétition des actions maintenues (E, A, R)
+        self.t_n = -9.0                     # N doit être pressée deux fois
+        self.i_maison = 0
         self.nouvelle_partie()
 
     # ------------------------------------------------------------ mise en place
@@ -130,6 +141,7 @@ class Partie:
         self.cam.zoom = 1.0 if self.mode != "demo" else .9
         self.cam.centrer(*iso(fx * N, fy * N, 3))
         self.version_envoyee = -1
+        self.kc = (int(fx * N), int(fy * N))
 
     def dire(self, txt, col=OR, duree=3.5):
         self.messages = [m for m in self.messages if m[0] != txt][-3:]
@@ -144,6 +156,8 @@ class Partie:
             return m.seisme(camp, i, j)
         if typ == "appel":
             return m.appel(camp, i, j)
+        if typ == "aplanir":
+            return m.aplanir(camp, i, j)
         return None
 
     def executer(self, typ, i, j, d=0):
@@ -226,6 +240,20 @@ class Partie:
         if e.type == pygame.KEYDOWN:
             k = e.key
             sc = getattr(e, "scancode", 0)
+            if k in DIRECTIONS:
+                self.passer_clavier()
+                self.deplacer_curseur(appuyee=k)
+                self.t_dep = .28
+                return
+            if k in (pygame.K_e, pygame.K_a, pygame.K_r, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_BACKSPACE):
+                self.passer_clavier()
+                self.action_clavier(k)
+                self.t_act = .35
+                return
+            if k == pygame.K_TAB:
+                self.passer_clavier()
+                self.maison_suivante(-1 if e.mod & pygame.KMOD_SHIFT else 1)
+                return
             if k == pygame.K_ESCAPE:
                 if self.outil != MODELER:
                     self.outil = MODELER
@@ -239,8 +267,12 @@ class Partie:
                 else:
                     self.pause = not self.pause
             elif k == pygame.K_n and self.mode != "client":
-                self.nouvelle_partie()
-                self.dire("Nouvelle île !")
+                if self.t - self.t_n < 2.5 or self.monde.gagnant is not None:
+                    self.nouvelle_partie()
+                    self.dire("Nouvelle île !")
+                else:
+                    self.t_n = self.t
+                    self.dire("Encore N : nouvelle île", OR, 2.5)
             elif k in (pygame.K_F1, pygame.K_h):
                 self.aide = not self.aide
                 self.t_aide = 1e9
@@ -265,6 +297,8 @@ class Partie:
                 self.cam.zoomer(1 / self.cam.zoom)
             elif k == pygame.K_F11:
                 pygame.display.toggle_fullscreen()
+        elif e.type == pygame.MOUSEMOTION and self.clavier and abs(e.rel[0]) + abs(e.rel[1]) > 6:
+            self.clavier = False
         elif e.type == pygame.MOUSEWHEEL and e.y:
             mx, my = pygame.mouse.get_pos()
             self.cam.zoomer(1.15 ** e.y, mx, my)
@@ -273,8 +307,107 @@ class Partie:
                 self.nouvelle_partie()
                 return
             if not self.clic_interface(e.pos, e.button):
+                self.clavier = False
                 self.action_souris(e.button, e.pos)
                 self.repete = .35
+
+    # ------------------------------------------------------------ jeu au clavier
+    def passer_clavier(self):
+        if not self.clavier:
+            self.clavier = True
+            if self.kc is None:
+                self.kc = self.sommet_sous(W // 2, H // 2) or (N // 2, N // 2)
+
+    def deplacer_curseur(self, pas=1, appuyee=None):
+        k = pygame.key.get_pressed()
+        dx = dy = 0
+        for touche, (a, b) in DIRECTIONS.items():
+            if k[touche] or touche == appuyee:
+                dx, dy = dx + a, dy + b
+        dx, dy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
+        if not dx and not dy:
+            return
+        # à l'écran : droite = (+i, -j), bas = (+i, +j)
+        di, dj = dx + dy, dy - dx
+        di, dj = (di > 0) - (di < 0), (dj > 0) - (dj < 0)
+        if k[pygame.K_LSHIFT] or k[pygame.K_RSHIFT]:
+            pas = 3
+        i, j = self.kc
+        self.kc = (int(clamp(i + di * pas, 1, N - 1)), int(clamp(j + dj * pas, 1, N - 1)))
+
+    def action_clavier(self, k):
+        if self.monde.gagnant is not None:
+            if k in (pygame.K_RETURN, pygame.K_KP_ENTER) and self.t_fin > 1 and self.mode != "client":
+                self.nouvelle_partie()
+            return
+        if self.perdu or self.attente_etat or self.kc is None:
+            return
+        i, j = self.kc
+        if k in (pygame.K_a, pygame.K_BACKSPACE):
+            if self.outil != MODELER:
+                self.outil = MODELER
+            else:
+                self.executer("agir", i, j, -1)
+        elif k == pygame.K_r:
+            self.outil = MODELER
+            self.executer("aplanir", i, j)
+        elif k == pygame.K_e or self.outil == MODELER:
+            self.outil = MODELER
+            self.executer("agir", i, j, 1)
+        elif self.outil == SEISME:
+            self.executer("seisme", i, j)
+            self.outil = MODELER
+        elif self.outil == APPEL:
+            self.executer("appel", i, j)
+            self.outil = MODELER
+
+    def maison_suivante(self, sens):
+        mien = sorted((h for h in self.monde.habitations.values() if h.camp == self.camp),
+                      key=lambda h: (-h.niveau, -h.pop, h.i, h.j))
+        if not mien:
+            return
+        self.i_maison = (self.i_maison + sens) % len(mien)
+        h = mien[self.i_maison]
+        self.kc = (h.i, h.j)
+        self.cam.centrer(*iso(h.i + .5, h.j + .5, self.monde.h[h.i][h.j]))
+
+    def clavier_maj(self, dt):
+        if not self.clavier or self.kc is None:
+            return
+        k = pygame.key.get_pressed()
+        if any(k[t] for t in DIRECTIONS):
+            self.t_dep -= dt
+            if self.t_dep <= 0:
+                self.deplacer_curseur()
+                self.t_dep = .065
+        for t in (pygame.K_e, pygame.K_a, pygame.K_r):
+            if k[t]:
+                self.t_act -= dt
+                if self.t_act <= 0:
+                    self.action_clavier(t)
+                    self.t_act = .14
+                break
+        # la caméra suit le curseur
+        i, j = self.kc
+        x, y = iso(i, j, self.monde.h[i][j])
+        z = self.cam.zoom
+        sx, sy = (x - self.cam.x) * z, (y - self.cam.y) * z
+        ddx = (sx - W * .25 if sx < W * .25 else sx - W * .75 if sx > W * .75 else 0)
+        ddy = (sy - 150 if sy < 150 else sy - (H - 210) if sy > H - 210 else 0)
+        if ddx or ddy:
+            f = min(1.0, dt * 9)
+            self.cam.x += ddx * f / z
+            self.cam.y += ddy * f / z
+            self.cam.borner()
+
+    def point_vise(self):
+        """Sommet visé : curseur clavier ou souris (None si la souris est sur l'interface)."""
+        if self.clavier:
+            return self.kc
+        pos = pygame.mouse.get_pos()
+        if pygame.mouse.get_focused() and not self.survol_interface(pos):
+            return self.sommet_sous(*pos)
+        return None
 
     def quitter(self):
         if self.connexion:
@@ -290,7 +423,7 @@ class Partie:
             return
         for msg in c.recus():
             t = msg.get("t")
-            if t in ("agir", "seisme", "appel"):
+            if t in ("agir", "seisme", "appel", "aplanir"):
                 try:
                     i, j, d = int(msg.get("i", -1)), int(msg.get("j", -1)), int(msg.get("d", 0))
                 except (TypeError, ValueError):
@@ -382,8 +515,9 @@ class Partie:
             self.cam.borner()
         else:
             self.camera_clavier(dt)
+            self.clavier_maj(dt)
         b = pygame.mouse.get_pressed()
-        if self.mode != "demo" and self.outil == MODELER and (b[0] or b[2]):
+        if self.mode != "demo" and not self.clavier and self.outil == MODELER and (b[0] or b[2]):
             pos = pygame.mouse.get_pos()
             if not any(self.rect_pouvoir(k).collidepoint(pos) for k in range(3)) and not self.rect_mini().collidepoint(pos):
                 self.repete -= dt
@@ -424,17 +558,17 @@ class Partie:
             self.t_fin = 0.0
 
     def camera_clavier(self, dt):
-        k = pygame.key.get_pressed()
         v = 720 * dt / self.cam.zoom
         mx, my = pygame.mouse.get_pos()
         focus = pygame.mouse.get_focused() and self.app.defilement_bord
-        if k[pygame.K_LEFT] or k[pygame.K_q] or (focus and mx < 4):
+        focus = focus and not self.clavier
+        if focus and mx < 4:
             self.cam.x -= v
-        if k[pygame.K_RIGHT] or k[pygame.K_d] or (focus and mx > W - 5):
+        if focus and mx > W - 5:
             self.cam.x += v
-        if k[pygame.K_UP] or k[pygame.K_z] or (focus and my < 4):
+        if focus and my < 4:
             self.cam.y -= v
-        if k[pygame.K_DOWN] or k[pygame.K_s] or (focus and my > H - 5):
+        if focus and my > H - 5:
             self.cam.y += v
         self.cam.borner()
 
@@ -442,10 +576,8 @@ class Partie:
     def dessiner_monde(self, ecran):
         m = self.monde
         curseur = None
-        pos = pygame.mouse.get_pos()
-        if self.mode != "demo" and pygame.mouse.get_focused() and not self.survol_interface(pos) \
-                and m.gagnant is None and not self.attente_etat:
-            s = self.sommet_sous(*pos)
+        if self.mode != "demo" and m.gagnant is None and not self.attente_etat:
+            s = self.point_vise()
             if s:
                 permis = m.peut_agir(self.camp, *s) if self.outil == MODELER else True
                 curseur = (s[0], s[1], self.outil, permis, self.camp)
@@ -540,9 +672,20 @@ class Partie:
         cadre = pygame.Rect(r.x + 5 + v.x * kk, r.y + 5 + v.y * kk, v.w * kk, v.h * kk).clip(r)
         pygame.draw.rect(ecran, (255, 255, 255), cadre, 1)
         # ---- bulle d'information
-        if not self.survol_interface(souris):
+        hab = None
+        if self.clavier and self.kc:
+            i, j = self.kc
+            for a, b in ((i, j), (i - 1, j), (i, j - 1), (i - 1, j - 1)):
+                hab = m.habitations.get((a, b))
+                if hab:
+                    break
+            if hab:
+                x, y = iso(i, j, m.h[i][j])
+                souris = (int((x - self.cam.x) * self.cam.zoom), int((y - self.cam.y) * self.cam.zoom))
+        elif not self.survol_interface(souris):
             hab = self.habitation_sous(*souris)
-            if hab is not None:
+        if hab is not None:
+            if True:
                 nomh = NIVEAUX[hab.niveau][0]
                 txt = f"{nomh} {['bleu', 'rouge'][hab.camp]}{'e' if hab.niveau < 3 else ''} · {hab.pop}/{NIVEAUX[hab.niveau][2]} habitants"
                 largeur = 18 + len(txt) * 7
@@ -569,12 +712,14 @@ class Partie:
 
     def panneau_aide(self, ecran):
         lignes = [
-            ("Modeler", "clic gauche : élever · clic droit : abaisser"),
+            ("Clavier", "flèches / ZQSD : curseur (Maj : plus vite)"),
+            ("", "E : élever · A : abaisser · R : aplanir autour"),
+            ("", "Tab : vos habitations · Entrée : lancer le pouvoir"),
+            ("Souris", "clic gauche : élever · clic droit : abaisser"),
             ("Pouvoirs", "touches 1, 2, 3 ou clic sur les boutons en bas"),
-            ("Vue", "flèches, ZQSD ou bord de l'écran"),
             ("Zoom", "molette ou + / -   ·   Origine : 100 %"),
-            ("Divers", "Espace : pause · T : territoire · G : grille"),
-            ("", "F11 : plein écran · N : nouvelle île · Échap : menu"),
+            ("Divers", "Espace : pause · T : territoire · M : musique"),
+            ("", "F11 : plein écran · N N : nouvelle île · Échap : menu"),
             ("But", "aplanissez : vos fidèles bâtissent plus grand"),
             ("", "vous n'agissez que sur votre territoire (pointillés)"),
         ]
@@ -606,7 +751,7 @@ class Partie:
         if self.mode == "client":
             texte(ecran, "L'hôte peut relancer une partie (N)   ·   Échap : menu", (W // 2, H // 2 + 70), 17, OR, centre=True)
         else:
-            texte(ecran, "Clic ou N : nouvelle île   ·   Échap : menu", (W // 2, H // 2 + 70), 17, OR, centre=True)
+            texte(ecran, "Clic, Entrée ou N : nouvelle île   ·   Échap : menu", (W // 2, H // 2 + 70), 17, OR, centre=True)
 
 
 _cache_titres = {}
@@ -641,6 +786,7 @@ class Menu:
         self.t = 0.0
         self.t_liste = 0.0
         self.parties = []
+        self.sel = None                 # bouton choisi au clavier
         if app.demo is None:
             app.demo = Partie(app, "demo")
         self.titre = titre_dore("Terra Divina", 92)
@@ -654,6 +800,7 @@ class Menu:
             self.ecouteur.fermer()
             self.ecouteur = None
         self.page, self.message = page, message
+        self.sel = 0 if self.sel is not None else None
         self.construire()
 
     def construire(self):
@@ -724,6 +871,20 @@ class Menu:
         if e.type == pygame.KEYDOWN and e.key == pygame.K_F11:
             pygame.display.toggle_fullscreen()
             return
+        actifs = [n for n, b in enumerate(self.boutons) if b.actif]
+        if e.type == pygame.KEYDOWN and e.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_TAB) and actifs:
+            sens = -1 if e.key == pygame.K_UP or (e.key == pygame.K_TAB and e.mod & pygame.KMOD_SHIFT) else 1
+            if self.sel not in actifs:
+                self.sel = actifs[0 if sens > 0 else -1]
+            else:
+                self.sel = actifs[(actifs.index(self.sel) + sens) % len(actifs)]
+            return
+        if e.type == pygame.MOUSEMOTION and abs(e.rel[0]) + abs(e.rel[1]) > 6:
+            self.sel = None
+        if e.type == pygame.KEYDOWN and e.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) \
+                and self.sel is not None and self.sel < len(self.boutons) and self.boutons[self.sel].actif:
+            self.boutons[self.sel].action()
+            return
         if self.page == "rejoindre" and self.saisie:
             if e.type == pygame.KEYDOWN and e.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                 self.connecter(self.saisie.valeur.strip())
@@ -739,9 +900,9 @@ class Menu:
     def maj(self, dt):
         self.t += dt
         self.app.demo.maj(dt)
-        souris = pygame.mouse.get_pos()
-        for b in self.boutons:
-            b.maj(dt, souris)
+        souris = pygame.mouse.get_pos() if self.sel is None else (-9, -9)
+        for n, b in enumerate(self.boutons):
+            b.maj(dt, b.rect.center if n == self.sel else souris)
         if self.page == "heberger" and self.hote and self.hote.connexion:
             hote, self.hote = self.hote, None
             self.app.aller(Partie(self.app, "hote", connexion=hote.connexion, hote=hote))
@@ -803,6 +964,9 @@ class Menu:
         if self.message:
             texte(ecran, self.message, (W // 2, H - 60), 16, ROUGE_ERREUR if self.message.startswith(("Échec", "Impossible")) else OR, centre=True)
         texte(ecran, "Prototype original — Terra Divina", (W - 14, H - 24), 12, (140, 140, 150), droite=True)
+        mus = self.app.musique
+        etat = "activée" if mus.active else "coupée"
+        texte(ecran, f"↑ ↓ + Entrée : choisir   ·   M : musique {etat}", (14, H - 24), 12, (160, 160, 170))
 
 
 # ====================================================================== application
@@ -823,6 +987,7 @@ class Application:
         self.demo = None
         self.actif = True
         self.defilement_bord = True     # défilement quand la souris touche le bord de l'écran
+        self.musique = Musique()
         self.scene = None
         self.scene = Menu(self)
 
@@ -839,8 +1004,14 @@ class Application:
             for e in pygame.event.get():
                 if e.type == pygame.QUIT:
                     self.actif = False
+                elif e.type == pygame.KEYDOWN and e.key == pygame.K_m and \
+                        not (isinstance(self.scene, Menu) and self.scene.page == "rejoindre"):
+                    actif = self.musique.basculer()
+                    if isinstance(self.scene, Partie):
+                        self.scene.dire("Musique activée" if actif else "Musique coupée", OR, 1.5)
                 else:
                     self.scene.evenement(e)
+            self.musique.maj(dt)
             self.scene.maj(dt)
             self.scene.dessiner(self.ecran)
             pygame.display.flip()

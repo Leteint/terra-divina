@@ -5,7 +5,7 @@ import random
 from .regles import N, POUVOIRS, SEISME, APPEL, NIVEAUX
 
 NIVEAUX_IA = {  # délai entre deux décisions (s), réserve de foi, agressivité, paix initiale (s), supériorité exigée
-    "facile": (1.8, 40, .45, 300, 2.6),
+    "facile": (2.6, 60, .3, 480, 3.2),
     "normal": (.8, 25, 1.0, 180, 1.6),
     "difficile": (.4, 15, 1.6, 120, 1.15),
 }

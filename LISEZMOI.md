@@ -33,11 +33,14 @@ Si le second joueur se déconnecte, l'ordinateur prend sa place.
 
 | Action | Touches |
 |---|---|
-| Élever / abaisser la terre | clic gauche / clic droit (maintenir pour répéter) |
+| Jouer au clavier (sans souris) | flèches ou ZQSD : déplacer le curseur (Maj : plus vite) · E élever · A abaisser · R aplanir autour du curseur (maintenir pour répéter) · Tab : sauter d'une de vos habitations à l'autre · Entrée : lancer le pouvoir choisi |
+| Jouer à la souris | clic gauche élever / clic droit abaisser (maintenir pour répéter) ; souris au bord de l'écran pour déplacer la vue ; clic sur la mini-carte |
 | Pouvoirs | 1 modeler · 2 séisme (150 de foi) · 3 appel aux armes (40), ou clic sur les boutons en bas |
-| Déplacer la vue | flèches, ZQSD ou souris au bord de l'écran ; clic sur la mini-carte |
 | Zoom | molette (centrée sur la souris), + / −, Origine = 100 % |
-| Divers | Espace pause · T territoire · G grille · F11 plein écran · F1 aide · N nouvelle île · Échap menu |
+| Menu | ↑ ↓ puis Entrée, ou la souris |
+| Divers | Espace pause · M musique · T territoire · G grille · F11 plein écran · F1 aide · N deux fois : nouvelle île · Échap menu |
+
+La musique est composée par le jeu lui-même (nappes d'accords et harpe en ré mineur, mélodie improvisée à chaque partie) : aucun fichier audio.
 
 ## Règles en bref
 
@@ -53,6 +56,7 @@ Si le second joueur se déconnecte, l'ordinateur prend sa place.
 
 - `terra/monde.py` : la simulation, sans affichage.
 - `terra/ia.py` : le dieu adverse.
+- `terra/musique.py` : la musique synthétisée.
 - `terra/reseau.py` : le jeu en réseau local.
 - `terra/rendu.py` : les graphismes, entièrement dessinés par le code.
 - `terra/interface.py` : les éléments d'interface.

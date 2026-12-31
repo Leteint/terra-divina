@@ -179,6 +179,31 @@ class Monde:
         self.verifier_habitations()
         return None
 
+    def aplanir(self, camp, i, j):
+        """Rapproche d'un cran les 8 sommets voisins de l'altitude du sommet visé (prix normal par sommet)."""
+        if self.gagnant is not None:
+            return "La partie est finie"
+        if not (0 < i < N and 0 < j < N):
+            return "Impossible ici"
+        if not self.peut_agir(camp, i, j):
+            return "Hors de votre territoire"
+        cible = self.h[i][j]
+        fait, erreur = 0, None
+        for a in range(i - 1, i + 2):
+            for b in range(j - 1, j + 2):
+                if (a, b) == (i, j) or not (0 < a < N and 0 < b < N) or self.h[a][b] == cible:
+                    continue
+                if not self.peut_agir(camp, a, b):
+                    continue
+                err = self.agir(camp, a, b, 1 if self.h[a][b] < cible else -1)
+                if err:
+                    erreur = erreur or err
+                else:
+                    fait += 1
+        if fait:
+            return None
+        return erreur or "Déjà plat ici"
+
     def seisme(self, camp, i, j):
         cout = POUVOIRS[SEISME][1]
         if self.gagnant is not None:
