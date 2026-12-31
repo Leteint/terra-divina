@@ -136,6 +136,14 @@ def test_sans_ecran(dossier):
         p.maj(1 / 60)
     print("N une fois : même île" if p.monde.h is graine else "N une fois : ÎLE CHANGÉE")
     capture("8_clavier", p)
+    # Armageddon : la touche 8 le déclenche aussitôt, puis plus aucun pouvoir
+    p.monde.foi[0] = 900
+    p.evenement(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_8, scancode=pygame.KSCAN_8, mod=0, unicode="8"))
+    i, j = p.kc
+    h0 = p.monde.h[i][j]
+    touche(pygame.K_e)
+    print(f"touche 8 : Armageddon {'lancé' if p.monde.armageddon else 'NON LANCÉ'}, outil {p.outil},",
+          f"foi {p.monde.foi[0]:.0f}, E ensuite : altitude {h0} -> {p.monde.h[i][j]}")
     # jeu au doigt (comme sur un téléphone)
     app.tactile = True
     p = Partie(app, "solo", "facile")

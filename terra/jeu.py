@@ -28,7 +28,7 @@ DESCRIPTIONS = [
     "Clic : une montagne surgit sur la zone visée, même hors de votre territoire",
     "Clic : vos fidèles en route s'unissent en un chevalier qui part raser l'ennemi",
     "Clic n'importe où : les eaux montent, tout le relief descend d'un niveau",
-    "Clic n'importe où : bataille finale au centre — le peuple à la plus grande force totale (pas la foi) l'emporte",
+    "Éclate aussitôt au centre, puis plus aucun pouvoir — le peuple à la plus grande force totale (pas la foi) l'emporte",
 ]
 ACTIONS = {SEISME: "seisme", APPEL: "appel", MARAIS: "marais", MONTAGNE: "montagne",
            CHEVALIER: "chevalier", DELUGE: "deluge", ARMAGEDDON: "armageddon"}   # pouvoir -> nom de l'action (aussi sur le réseau)
@@ -252,7 +252,7 @@ class Partie:
     def clic_interface(self, pos, bouton):
         for k in range(len(POUVOIRS)):
             if self.rect_pouvoir(k).collidepoint(pos):
-                self.outil = k
+                self.choisir_outil(k)
                 return True
         r = self.rect_mini()
         if r.collidepoint(pos):
@@ -260,6 +260,15 @@ class Partie:
             self.cam.centrer((pos[0] - r.x - 5) / k, (pos[1] - r.y - 5) / k)
             return True
         return False
+
+    def choisir_outil(self, k):
+        """Choisir un pouvoir. L'Armageddon ne se vise pas : il éclate aussitôt au centre de la carte."""
+        if k == ARMAGEDDON:
+            self.outil, self.outil_t = MODELER, 0
+            if self.monde.gagnant is None and not self.perdu and not self.attente_etat:
+                self.executer("armageddon", N // 2, N // 2)
+        else:
+            self.outil = k
 
     def action_souris(self, bouton, pos):
         if self.monde.gagnant is not None or self.perdu or self.attente_etat:
@@ -348,7 +357,7 @@ class Partie:
             elif sc in (pygame.KSCAN_7, pygame.KSCAN_KP_7) or k == pygame.K_KP7:
                 self.outil = DELUGE
             elif sc in (pygame.KSCAN_8, pygame.KSCAN_KP_8) or k == pygame.K_KP8:
-                self.outil = ARMAGEDDON
+                self.choisir_outil(ARMAGEDDON)
             elif k in (pygame.K_PLUS, pygame.K_KP_PLUS, pygame.K_EQUALS, pygame.K_PAGEUP):
                 self.cam.zoomer(1.25)
             elif k in (pygame.K_MINUS, pygame.K_KP_MINUS, pygame.K_PAGEDOWN):
@@ -436,8 +445,11 @@ class Partie:
             return True
         for k in range(len(OUTILS_TACTILES)):
             if self.rect_outil(k).collidepoint(pos):
-                self.outil_t = k
-                self.outil = OUTILS_TACTILES[k][1]
+                if OUTILS_TACTILES[k][1] == ARMAGEDDON:
+                    self.choisir_outil(ARMAGEDDON)
+                else:
+                    self.outil_t = k
+                    self.outil = OUTILS_TACTILES[k][1]
                 return True
         r = self.rect_mini()
         if r.collidepoint(pos):
@@ -861,7 +873,7 @@ class Partie:
             self.barre_tactile(ecran)
         for k, (nom_p, cout, touche) in enumerate(POUVOIRS if not self.app.tactile else ()):
             r = self.rect_pouvoir(k)
-            dispo = m.foi[c] >= max(cout, 1)
+            dispo = m.foi[c] >= max(cout, 1) and not m.armageddon
             choisi = self.outil == k
             panneau(ecran, r, 215, OR if choisi else OR_SOMBRE, 10, (60, 46, 24) if choisi else (16, 20, 34))
             if choisi:
@@ -946,7 +958,7 @@ class Partie:
         for k, (nom, outil, sens) in enumerate(OUTILS_TACTILES):
             r = self.rect_outil(k)
             cout = POUVOIRS[outil][1]
-            dispo = m.foi[c] >= max(cout, 1)
+            dispo = m.foi[c] >= max(cout, 1) and not m.armageddon
             choisi = self.outil_t == k
             panneau(ecran, r, 220, OR if choisi else OR_SOMBRE, 12, (60, 46, 24) if choisi else (16, 20, 34))
             if choisi:

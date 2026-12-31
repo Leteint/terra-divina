@@ -32,7 +32,7 @@ class IA:
         self.t_seisme -= dt
         self.t_relie -= dt
         self.t_sorts -= dt
-        if self.t > 0 or m.gagnant is not None:
+        if self.t > 0 or m.gagnant is not None or m.armageddon:
             return
         self.t = self.delai * self.rng.uniform(.7, 1.3)
         c = self.camp

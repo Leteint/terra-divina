@@ -221,6 +221,8 @@ class Monde:
         """Modeler la terre. Renvoie un message d'erreur ou None."""
         if self.gagnant is not None:
             return "La partie est finie"
+        if self.armageddon:
+            return "L'Armageddon a commencé : plus aucun pouvoir"
         if not self.peut_agir(camp, i, j):
             return "Hors de votre territoire"
         plan = self.planifier(i, j, d)
@@ -238,6 +240,8 @@ class Monde:
         """Rapproche d'un cran les 8 sommets voisins de l'altitude du sommet visé (prix normal par sommet)."""
         if self.gagnant is not None:
             return "La partie est finie"
+        if self.armageddon:
+            return "L'Armageddon a commencé : plus aucun pouvoir"
         if not (0 < i < N and 0 < j < N):
             return "Impossible ici"
         if not self.peut_agir(camp, i, j):
@@ -264,6 +268,8 @@ class Monde:
         cout = POUVOIRS[pouvoir][1]
         if self.gagnant is not None:
             return "La partie est finie"
+        if self.armageddon:
+            return "L'Armageddon a commencé : plus aucun pouvoir"
         if self.foi[camp] < cout:
             return f"Pas assez de foi ({cout} nécessaires)"
         self.foi[camp] -= cout
@@ -371,8 +377,6 @@ class Monde:
     def armageddon_(self, camp, i=0, j=0):
         """Armageddon : tous les habitants des deux camps quittent leurs demeures et marchent
         vers une arène surgie au centre de la carte, où ils se battent jusqu'au dernier."""
-        if self.armageddon:
-            return "L'Armageddon a déjà commencé"
         err = self.payer(camp, ARMAGEDDON)
         if err:
             return err
@@ -448,6 +452,8 @@ class Monde:
         cout = POUVOIRS[SEISME][1]
         if self.gagnant is not None:
             return "La partie est finie"
+        if self.armageddon:
+            return "L'Armageddon a commencé : plus aucun pouvoir"
         if self.foi[camp] < cout:
             return f"Pas assez de foi ({cout} nécessaires)"
         if not (0 < i < N and 0 < j < N):
@@ -474,6 +480,8 @@ class Monde:
         cout = POUVOIRS[APPEL][1]
         if self.gagnant is not None:
             return "La partie est finie"
+        if self.armageddon:
+            return "L'Armageddon a commencé : plus aucun pouvoir"
         i, j = int(clamp(i, 0, N - 1)), int(clamp(j, 0, N - 1))
         if self.eau(i, j):
             return "Plantez le drapeau sur la terre ferme"

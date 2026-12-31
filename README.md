@@ -86,7 +86,7 @@ La musique est composée par le jeu lui-même (nappes d'accords et harpe en ré 
 | Séisme | 150 | la terre se déforme, les habitations touchées s'écroulent |
 | Montagne | 200 | une montagne surgit sur la zone visée, même hors de son territoire |
 | Déluge | 450 | les eaux montent : tout le relief descend d'un niveau |
-| Armageddon | 800 | tous les habitants des deux camps quittent leurs demeures et se battent dans une arène surgie au centre : il ne reste qu'un vainqueur |
+| Armageddon | 800 | tous les habitants des deux camps quittent leurs demeures et se battent dans une arène surgie au centre : il ne reste qu’un vainqueur. Il ne se vise pas (touche 8 ou bouton : il éclate aussitôt) et, une fois lancé, plus personne ne peut user de pouvoirs |
 - En duel, chaque peuple part de sa propre île, séparée de l'autre par un bras de mer : élever la terre dans la mer construit un pont. Les deux îles sont symétriques, donc équitables.
 - La partie est gagnée quand le peuple adverse a disparu.
 
