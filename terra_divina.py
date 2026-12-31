@@ -18,6 +18,7 @@ import pygame
 
 # ----------------------------------------------------------------- réglages
 N = 48                      # taille de l'île en cases
+ZOOM_MIN, ZOOM_MAX = 0.7, 3.0
 TW, TH, HS = 32, 16, 8      # largeur / hauteur d'une case iso, hauteur d'un niveau
 MAXH = 8                    # altitude maximale
 W, H = 1280, 720            # fenêtre
@@ -413,7 +414,9 @@ class Jeu:
         self.monde = Monde()
         self.terrain = None
         self.sommets = []
-        self.cam = [SURF_W / 2 - W / 2, SURF_H / 2 - H / 2]
+        self.zoom = 1.0
+        self.cam = [SURF_W / 2 - W / 2, SURF_H / 2 - H / 2]   # coin haut-gauche de la vue, en pixels du monde
+        self.surf_monde = pygame.Surface((SURF_W, SURF_H))
         self.pause = False
         self.aide = True
         self.message, self.t_message = "", 0.0
@@ -428,13 +431,30 @@ class Jeu:
         self.monde.modifie = False
 
     def sommet_sous(self, mx, my):
-        sx, sy = mx + self.cam[0], my + self.cam[1]
-        best, bd = None, 18 * 18
+        sx, sy = self.cam[0] + mx / self.zoom, self.cam[1] + my / self.zoom
+        best, bd = None, (18 / min(self.zoom, 1.5)) ** 2
         for (ij, (x, y)) in self.sommets:
             d = (x - sx) ** 2 + (y - sy) ** 2
             if d < bd:
                 best, bd = ij, d
         return best
+
+    def zoomer(self, facteur, mx=None, my=None):
+        """Change le zoom en gardant fixe le point du monde sous (mx, my)."""
+        if mx is None:
+            mx, my = W / 2, H / 2
+        avant = self.zoom
+        self.zoom = clamp(round(self.zoom * facteur, 3), ZOOM_MIN, ZOOM_MAX)
+        if self.zoom != avant:
+            self.cam[0] += mx / avant - mx / self.zoom
+            self.cam[1] += my / avant - my / self.zoom
+            self.borner_camera()
+
+    def borner_camera(self):
+        vw, vh = W / self.zoom, H / self.zoom
+        for k, (taille, vue) in enumerate(((SURF_W, vw), (SURF_H, vh))):
+            lo, hi = -200 / self.zoom, taille - vue + 200 / self.zoom
+            self.cam[k] = (taille - vue) / 2 if lo > hi else clamp(self.cam[k], lo, hi)
 
     def dire(self, txt):
         self.message, self.t_message = txt, 2.5
@@ -460,6 +480,15 @@ class Jeu:
                     self.dire("Nouvelle île")
                 if e.key in (pygame.K_F1, pygame.K_h):
                     self.aide = not self.aide
+                if e.key in (pygame.K_PLUS, pygame.K_KP_PLUS, pygame.K_EQUALS, pygame.K_PAGEUP):
+                    self.zoomer(1.25)
+                if e.key in (pygame.K_MINUS, pygame.K_KP_MINUS, pygame.K_PAGEDOWN):
+                    self.zoomer(1 / 1.25)
+                if e.key in (pygame.K_0, pygame.K_KP0, pygame.K_HOME):
+                    self.zoomer(1 / self.zoom)
+            if e.type == pygame.MOUSEWHEEL and e.y:
+                mx, my = pygame.mouse.get_pos()
+                self.zoomer(1.15 ** e.y, mx, my)
             if e.type == pygame.MOUSEBUTTONDOWN and e.button in (1, 3):
                 self.agir(e.button)
                 self.repete = .35
@@ -468,7 +497,7 @@ class Jeu:
     def maj(self, dt):
         self.t += dt
         k = pygame.key.get_pressed()
-        v = 700 * dt
+        v = 700 * dt / self.zoom
         mx, my = pygame.mouse.get_pos()
         focus = pygame.mouse.get_focused()
         if k[pygame.K_LEFT] or k[pygame.K_q] or (focus and mx < 6):
@@ -479,8 +508,7 @@ class Jeu:
             self.cam[1] -= v
         if k[pygame.K_DOWN] or k[pygame.K_s] or (focus and my > H - 7):
             self.cam[1] += v
-        self.cam[0] = clamp(self.cam[0], -200, SURF_W - W + 200)
-        self.cam[1] = clamp(self.cam[1], -200, SURF_H - H + 200)
+        self.borner_camera()
         b = pygame.mouse.get_pressed()
         if b[0] or b[2]:
             self.repete -= dt
@@ -502,9 +530,10 @@ class Jeu:
         m = self.monde
         if m.modifie or self.terrain is None:
             self.rafraichir_terrain()
-        self.ecran.fill((16, 48, 100))
-        cx, cy = self.cam
-        self.ecran.blit(self.terrain, (-cx, -cy))
+        # 1) le monde est dessiné à l'échelle 1 sur sa propre surface
+        monde_s = self.surf_monde
+        monde_s.blit(self.terrain, (0, 0))
+        cx = cy = 0
         objets = []
         for (i, j), hab in m.habitations.items():
             objets.append((i + j + 1, 'h', hab))
@@ -514,25 +543,39 @@ class Jeu:
         for _, typ, o in objets:
             if typ == 'h':
                 x, y = iso(o.i + .5, o.j + .5, m.altitude(o.i + .5, o.j + .5))
-                dessiner_habitation(self.ecran, x - cx, y - cy + 2, o.niveau)
+                dessiner_habitation(monde_s, x - cx, y - cy + 2, o.niveau)
             else:
                 x, y = iso(o.x, o.y, m.altitude(o.x, o.y))
-                dessiner_fidele(self.ecran, x - cx, y - cy, self.t, o.phase)
+                dessiner_fidele(monde_s, x - cx, y - cy, self.t, o.phase)
         s = self.sommet_sous(*pygame.mouse.get_pos()) if pygame.mouse.get_focused() else None
         if s:
             x, y = iso(s[0], s[1], m.h[s[0]][s[1]])
-            pygame.draw.circle(self.ecran, (255, 240, 120), (int(x - cx), int(y - cy)), 5, 2)
+            pygame.draw.circle(monde_s, (255, 240, 120), (int(x - cx), int(y - cy)), 5, 2)
+        # 2) on découpe la partie du monde visible et on la met à l'échelle de l'écran
+        z = self.zoom
+        vue = pygame.Rect(round(self.cam[0]), round(self.cam[1]), round(W / z), round(H / z))
+        utile = vue.clip(monde_s.get_rect())
+        self.ecran.fill((20, 60, 120))
+        if utile.w and utile.h:
+            morceau = monde_s.subsurface(utile)
+            taille = (max(1, round(utile.w * z)), max(1, round(utile.h * z)))
+            pos = (round((utile.x - self.cam[0]) * z), round((utile.y - self.cam[1]) * z))
+            if z == 1:
+                self.ecran.blit(morceau, pos)
+            else:   # scale (et non smoothscale) : 2x plus rapide, rendu net façon pixel art
+                self.ecran.blit(pygame.transform.scale(morceau, taille), pos)
         # bandeau
         bandeau = pygame.Surface((W, 34), pygame.SRCALPHA)
         bandeau.fill((0, 0, 0, 140))
         self.ecran.blit(bandeau, (0, 0))
         pop, nh, nf = m.stats()
         self.texte(f"Terra Divina    Foi : {m.foi:5.0f}    Population : {pop}    "
-                   f"Habitations : {nh}    Fidèles en route : {nf}    Noyés : {m.noyes}"
+                   f"Habitations : {nh}    Fidèles en route : {nf}    Noyés : {m.noyes}    Zoom : {self.zoom * 100:.0f} %"
                    + ("    [PAUSE]" if self.pause else ""), 12, 8)
         if self.aide:
             lignes = ["Clic gauche : élever le terrain     Clic droit : abaisser (maintenir pour répéter)",
                       "Flèches / ZQSD / bord de l'écran : défiler     Espace : pause     N : nouvelle île",
+                      "Molette ou + / - : zoom (centré sur la souris)     Origine ou 0 du pavé : zoom normal",
                       "F1 : masquer l'aide     Échap : quitter",
                       "Aplanissez de grandes terrasses : les fidèles y bâtissent des habitations plus grandes."]
             fond = pygame.Surface((W, 24 * len(lignes) + 10), pygame.SRCALPHA)
@@ -577,6 +620,10 @@ def test_sans_ecran(image):
     jeu.aide = True
     jeu.dessiner()
     pygame.image.save(ecran, image)
+    for z, suffixe in ((2.2, "_zoom"), (0.7, "_dezoom")):     # zoom autour du centre
+        jeu.zoomer(z / jeu.zoom)
+        jeu.dessiner()
+        pygame.image.save(ecran, image.replace(".png", suffixe + ".png"))
     pop, nh, nf = m.stats()
     niveaux = [0] * len(NIVEAUX)
     for h in m.habitations.values():
