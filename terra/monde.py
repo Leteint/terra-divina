@@ -878,9 +878,13 @@ class Monde:
 
     def maj_fidele(self, f, dt):
         ci, cj = int(f.x), int(f.y)
-        if (ci, cj) in self.marais:
+        if (ci, cj) in self.marais:             # le marécage engloutit... puis cette case se referme
             self.noyes[f.camp] += f.pop
             self.effets.append(("englouti", f.x, f.y, f.camp))
+            self.marais.discard((ci, cj))
+            self.marquer_case(ci, cj)
+            self.champ = None
+            self.version += 1
             return False
         if self.eau(ci, cj):                    # tombé à l'eau : il nage vers la rive, sa vie fond vite
             f.vie -= USURE_EAU * dt
