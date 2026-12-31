@@ -37,6 +37,11 @@ OUTILS_TACTILES = [  # (nom, outil, sens) : barre d'outils du téléphone
     ("Séisme", SEISME, 0), ("Appel", APPEL, 0), ("Marécage", MARAIS, 0), ("Montagne", MONTAGNE, 0),
     ("Chevalier", CHEVALIER, 0), ("Déluge", DELUGE, 0), ("Armageddon", ARMAGEDDON, 0),
 ]
+APPUI_BREF = .45      # toucher plus court : une action (au relâcher)
+APPUI_LONG = .65      # doigt posé sans bouger plus longtemps : action longue (Élever -> retirer de la terre)
+GLISSE = 22           # pixels de déplacement au-delà desquels le doigt fait défiler la vue (pas d'action)
+REPOS_GESTE = .3      # après un glisser ou un pincement, les touchers sont ignorés ce temps-là
+
 DIRECTIONS = {   # touche -> déplacement à l'écran (dx, dy)
     pygame.K_LEFT: (-1, 0), pygame.K_q: (-1, 0), pygame.K_RIGHT: (1, 0), pygame.K_d: (1, 0),
     pygame.K_UP: (0, -1), pygame.K_z: (0, -1), pygame.K_DOWN: (0, 1), pygame.K_s: (0, 1),
@@ -138,6 +143,7 @@ class Partie:
         self.doigts = {}                    # id -> [x, y, x0, y0, t0, bougé, interface]
         self.pincement = None               # (distance initiale, zoom initial)
         self.t_tenu = 0.0
+        self.t_geste = -9.0
         self.nouvelle_partie()
 
     # ------------------------------------------------------------ mise en place
@@ -386,13 +392,13 @@ class Partie:
         d = self.doigts
         if e.type == pygame.FINGERDOWN:
             interface = self.toucher_interface((x, y))
-            d[e.finger_id] = [x, y, x, y, self.t, False, interface]
+            d[e.finger_id] = [x, y, x, y, self.t, False, interface, None if interface else self.sommet_sous(x, y)]
             if len(d) == 2:
                 (ax, ay, *_), (bx, by, *_) = d.values()
                 self.pincement = (max(20.0, math.hypot(ax - bx, ay - by)), self.cam.zoom, (ax + bx) / 2, (ay + by) / 2)
                 for v in d.values():
                     v[5] = True             # un geste à deux doigts n'est jamais un toucher
-            self.t_tenu = .38
+            self.t_tenu = APPUI_LONG
         elif e.type == pygame.FINGERMOTION:
             v = d.get(e.finger_id)
             if v is None:
@@ -409,7 +415,7 @@ class Partie:
                 self.pincement = (dist0, z0, mx, my)
                 self.cam.borner()
             elif not v[6]:
-                if math.hypot(x - v[2], y - v[3]) > 16:
+                if math.hypot(x - v[2], y - v[3]) > GLISSE:
                     v[5] = True
                 if v[5]:                    # glisser : déplacer la vue
                     self.cam.x -= (x - px) / self.cam.zoom
@@ -419,13 +425,15 @@ class Partie:
             v = d.pop(e.finger_id, None)
             if len(d) < 2:
                 self.pincement = None
-            if v is None or v[6] or v[5]:
+            if v is not None and v[5]:
+                self.t_geste = self.t     # fin d'un glisser ou d'un pincement
+            if v is None or v[6] or v[5] or self.t - self.t_geste < REPOS_GESTE:
                 return
             if self.monde.gagnant is not None:
                 if self.t_fin > 1 and self.mode != "client":
                     self.nouvelle_partie()
                 return
-            if self.t - v[4] < .38:         # un toucher bref : on agit une fois
+            if self.t - v[4] < APPUI_BREF:  # un toucher bref : on agit une fois
                 self.action_tactile((x, y))
 
     def toucher_interface(self, pos):
@@ -476,7 +484,8 @@ class Partie:
             self.outil_t, self.outil = 0, MODELER
 
     def tactile_maj(self, dt):
-        """Doigt posé sans bouger : l'outil de modelage se répète."""
+        """Doigt posé sans bouger : Élever -> au bout d'un moment on retire de la terre (et on continue) ;
+        Abaisser et Aplanir se répètent."""
         if len(self.doigts) != 1:
             return
         v = next(iter(self.doigts.values()))
@@ -484,8 +493,31 @@ class Partie:
             return
         self.t_tenu -= dt
         if self.t_tenu <= 0:
-            self.action_tactile((v[0], v[1]))
-            self.t_tenu = .15
+            v[4] = -1e9                     # ce n'est plus un toucher bref : rien au relâcher
+            s = v[7]                        # le sommet touché au départ (il bouge à l'écran quand on le modèle)
+            sens = OUTILS_TACTILES[self.outil_t][2]
+            if s is not None and not (self.perdu or self.attente_etat):
+                self.kc = s
+                if sens:
+                    self.executer("agir", s[0], s[1], -1)   # Élever ou Abaisser maintenus : on retire
+                else:
+                    self.executer("aplanir", s[0], s[1])
+            self.t_tenu = .3
+
+    def anneau_appui(self, ecran):
+        """Sur Élever, un anneau se remplit sous le doigt posé : plein, on retire de la terre."""
+        if len(self.doigts) != 1 or OUTILS_TACTILES[self.outil_t][1] != MODELER or OUTILS_TACTILES[self.outil_t][2] <= 0:
+            return
+        v = next(iter(self.doigts.values()))
+        if v[5] or v[6]:
+            return
+        u = (self.t - v[4]) / APPUI_LONG if v[4] > -1e8 else 1.0
+        if u < .25:
+            return
+        r = pygame.Rect(0, 0, 70, 70)
+        r.center = (int(v[0]), int(v[1]))
+        pygame.draw.circle(ecran, (20, 20, 30), r.center, 35, 3)
+        pygame.draw.arc(ecran, (240, 120, 70) if u >= 1 else (255, 226, 150), r, math.pi / 2, math.pi / 2 + 6.283 * min(1, u), 5)
 
     # ------------------------------------------------------------ jeu au clavier
     def passer_clavier(self):
@@ -955,6 +987,7 @@ class Partie:
 
     def barre_tactile(self, ecran):
         m, c = self.monde, self.camp
+        self.anneau_appui(ecran)
         for k, (nom, outil, sens) in enumerate(OUTILS_TACTILES):
             r = self.rect_outil(k)
             cout = POUVOIRS[outil][1]
@@ -993,7 +1026,7 @@ class Partie:
     def panneau_aide(self, ecran):
         if self.app.tactile:
             lignes = [
-                ("Toucher", "applique l'outil choisi en bas (maintenir : répéter)"),
+                ("Toucher", "applique l’outil choisi en bas (Élever maintenu : retire de la terre)"),
                 ("Glisser", "déplace la vue · deux doigts : zoom"),
                 ("Outils", "élever, abaisser, aplanir, puis les 7 sorts"),
                 ("But", "aplanissez : vos fidèles bâtissent plus grand"),

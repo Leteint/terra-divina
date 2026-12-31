@@ -160,6 +160,21 @@ def test_sans_ecran(dossier):
     h0 = m.h[s0[0]][s0[1]]
     doigt(pygame.FINGERDOWN, 1, sx, sy); p.maj(.1); doigt(pygame.FINGERUP, 1, sx, sy)
     print(f"doigt : toucher {s0} altitude {h0} -> {m.h[s0[0]][s0[1]]}")
+    # Élever maintenu : retire de la terre (une fois l'anneau plein), rien au relâcher
+    s1 = p.sommet_sous(sx, sy)                  # le sommet sous le doigt (le relief a bougé)
+    h1 = m.h[s1[0]][s1[1]]
+    m.foi[0] = max(m.foi[0], 50)
+    doigt(pygame.FINGERDOWN, 1, sx, sy)
+    for _ in range(int(.8 * 60)):
+        p.maj(1 / 60)
+    h2 = m.h[s1[0]][s1[1]]
+    doigt(pygame.FINGERUP, 1, sx, sy)
+    print(f"   Élever maintenu 0,8 s sur {s1} : altitude {h1} -> {h2} ; après relâcher {m.h[s1[0]][s1[1]]}")
+    m.h[s1[0]][s1[1]] = h1
+    for _ in range(30):
+        p.maj(1 / 60)
+    m.h[s0[0]][s0[1]] = h0 + 1                  # on remet les sommets pour la suite du test
+    m.version += 1
     r = p.rect_outil(1)
     doigt(pygame.FINGERDOWN, 1, *r.center); doigt(pygame.FINGERUP, 1, *r.center)
     print("   outil choisi :", p.outil_t, "(1 = Abaisser)")

@@ -56,6 +56,7 @@ Si un joueur se déconnecte, l'ordinateur prend sa place.
 | Action | Touches |
 |---|---|
 | Jouer au clavier (sans souris) | flèches ou ZQSD : déplacer le curseur (Maj : plus vite) · E élever · A abaisser · R aplanir autour du curseur (maintenir pour répéter) · Tab : sauter d'une de vos habitations à l'autre · Entrée : lancer le pouvoir choisi |
+| Jouer au doigt (téléphone) | toucher bref : l'outil choisi en bas · Élever maintenu (un anneau se remplit) : retire de la terre, en continu · Abaisser / Aplanir maintenus : se répètent · glisser : déplacer la vue · deux doigts : zoom |
 | Jouer à la souris | clic gauche élever / clic droit abaisser (maintenir pour répéter) ; souris au bord de l'écran pour déplacer la vue ; clic sur la mini-carte |
 | Pouvoirs | touches 1 à 8, ou clic sur les boutons en bas (voir la liste ci-dessous) |
 | Zoom | molette (centrée sur la souris), + / −, Origine = 100 % |
@@ -73,6 +74,8 @@ La musique est composée par le jeu lui-même (nappes d'accords et harpe en ré 
 - La force d'un groupe est la somme des forces de ceux qui le composent ; elle se conserve quand ils fondent une demeure, en sortent ou fusionnent (chevalier, Armageddon).
 - Un groupe plus fort qu'une habitation ennemie (habitants × force de la demeure) la conquiert ; les duels et l'Armageddon se jouent sur la force totale.
 - L'apparence d'un fidèle dépend de sa force : vagabond, paysan, milicien, chevalier, prince. En le survolant (souris ou curseur clavier), on voit sa jauge de force.
+- **Hors d'une demeure, un fidèle s'use** : sa jauge de vie (petite barre au-dessus de lui) se vide en 80 s. Il ne se laisse pas mourir : sous un tiers, s'il ne peut pas bâtir là où il est, il quitte le drapeau ou l'assaut et rentre dans la demeure la plus proche de son camp qui a de la place (sa force s'y ajoute). Le chevalier et les combattants de l'Armageddon ne s'usent pas.
+- **Tombé à l'eau, il ne meurt pas tout de suite** : il nage vers la rive la plus proche, mais sa vie fond en 5 s. Le marécage, lui, engloutit sur-le-champ.
 - Deux fidèles ennemis qui se croisent se battent en duel, coup après coup : le plus fort a plus de chances de l'emporter.
 - On ne peut modeler que sur son territoire : les pointillés autour de ses habitations et de ses fidèles.
 - **Séisme** : la terre se déforme autour du point visé et les habitations touchées s'écroulent.

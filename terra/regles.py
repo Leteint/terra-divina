@@ -21,6 +21,10 @@ FOI_DEPART = 80.0
 FOI_PAR_HABITANT = 0.015    # foi gagnée par habitant et par seconde
 CROISSANCE = 3.0            # secondes pour gagner un habitant
 VITESSE_FIDELE = 1.4        # cases par seconde
+USURE_DEHORS = 1 / 80       # jauge de vie perdue par seconde hors d'une demeure (vide en 80 s)
+USURE_EAU = 1 / 5           # ... et dans l'eau (vide en 5 s) : on nage vers la rive
+SEUIL_REFUGE = .35          # sous ce seuil, un fidèle sans terrain où bâtir rentre dans une demeure de son camp
+RAYON_REFUGE = 14           # distance (cases) jusqu'où il cherche une demeure qui l'accueille
 MAX_FIDELES = 130           # fidèles en route au maximum, par camp
 
 NIVEAUX = [  # (nom, surface plate minimale, capacité)
@@ -69,7 +73,7 @@ DEPARTS = [(.28, .28), (.72, .72)]   # centres des deux îles (fraction de la ca
 # ---------------------------------------------------------------- réseau local
 PORT_TCP = 47810
 PORT_UDP = 47811            # annonce des parties sur le réseau local
-VERSION_PROTO = 5
+VERSION_PROTO = 6
 CADENCE_RESEAU = 1 / 15     # l'hôte envoie l'état du monde 15 fois par seconde
 
 

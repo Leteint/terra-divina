@@ -3,13 +3,13 @@ import math
 import random
 
 from .regles import (N, MAXH, COUT_CASE, FOI_DEPART, FOI_PAR_HABITANT, CROISSANCE,
-                     VITESSE_FIDELE, MAX_FIDELES, NIVEAUX, POUVOIRS, SEISME, APPEL,
+                     VITESSE_FIDELE, USURE_DEHORS, USURE_EAU, SEUIL_REFUGE, RAYON_REFUGE, MAX_FIDELES, NIVEAUX, POUVOIRS, SEISME, APPEL,
                      MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, FORCE_NIVEAU, CROISSANCE_NIVEAU, COTE_EMPRISE, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
                      RAYON_SEISME, DUREE_APPEL, INFLUENCE_HAB, INFLUENCE_FIDELE,
                      DEPARTS, CAMPS, clamp)
 
 NV = N + 1          # nombre de sommets par côté
-CODES_MODE = {"libre": "l", "appel": "a", "assaut": "s", "chevalier": "c", "armageddon": "g"}
+CODES_MODE = {"libre": "l", "appel": "a", "assaut": "s", "chevalier": "c", "armageddon": "g", "refuge": "r"}
 
 
 ARMEE = 120        # au-delà de cette force, un groupe ne bâtit plus : il part conquérir
@@ -52,7 +52,7 @@ class Habitation:
 
 class Fidele:
     """Un groupe en route. Son attribut `pop` est sa FORCE : la somme des forces de ceux qui le composent."""
-    __slots__ = ("id", "x", "y", "pop", "camp", "cible", "pause", "phase", "mode", "assaut", "duel", "t_coup", "chemin")
+    __slots__ = ("id", "x", "y", "pop", "camp", "cible", "pause", "phase", "mode", "assaut", "duel", "t_coup", "chemin", "vie")
 
     def __init__(self, ident, x, y, pop, camp, mode="libre"):
         self.id = ident
@@ -62,11 +62,12 @@ class Fidele:
         self.cible = None
         self.pause = 0.0
         self.phase = (ident * 2.399) % 6.283
-        self.mode = mode          # "libre", "appel" (rejoint le drapeau), "assaut" ou "chevalier"
+        self.mode = mode          # "libre", "appel" (rejoint le drapeau), "assaut", "chevalier" ou "refuge" (rentre se reposer)
         self.assaut = None        # habitation visée (i, j)
         self.duel = None          # id de l'adversaire pendant un combat
         self.t_coup = 0.0
         self.chemin = None        # itinéraire du chevalier : cases à traverser
+        self.vie = 1.0            # jauge de vie : s'use hors des demeures, vite dans l'eau
 
 
 class Monde:
@@ -837,21 +838,83 @@ class Monde:
             hab.pop = max(1, hab.pop - math.ceil(f.pop / FORCE_NIVEAU[hab.niveau]))
             self.effets.append(("combat", hab.i + .5, hab.j + .5, f.camp))
 
+    def rive(self, x, y, rayon=4):
+        """Centre de la case de terre ferme la plus proche (pour un fidèle tombé à l'eau), ou None."""
+        ci, cj = int(x), int(y)
+        best, bd = None, 1e9
+        for a in range(ci - rayon, ci + rayon + 1):
+            for b in range(cj - rayon, cj + rayon + 1):
+                if 0 <= a < N and 0 <= b < N and not self.eau(a, b) and (a, b) not in self.marais:
+                    d = (a + .5 - x) ** 2 + (b + .5 - y) ** 2
+                    if d < bd:
+                        best, bd = (a + .5, b + .5), d
+        return best
+
+    def abri(self, f):
+        """Demeure de son camp, la plus proche, qui a encore de la place pour ce fidèle."""
+        best, bd = None, RAYON_REFUGE ** 2
+        for hab in self.habitations.values():
+            if hab.camp != f.camp or hab.pop >= NIVEAUX[hab.niveau][2]:
+                continue
+            cx, cy = hab.centre()
+            d = (cx - f.x) ** 2 + (cy - f.y) ** 2
+            if d < bd:
+                best, bd = hab, d
+        return best
+
+    def entrer(self, f, hab):
+        """Un fidèle épuisé rentre dans une demeure de son camp : sa force s'y ajoute (le surplus ressort, reposé)."""
+        cap = NIVEAUX[hab.niveau][2]
+        g = gens(f.pop, hab.niveau)
+        place = cap - hab.pop
+        hab.pop += min(g, place)
+        self.effets.append(("rallie", f.x, f.y, f.camp))
+        if g > place:
+            reste = f.pop - place * FORCE_NIVEAU[hab.niveau]
+            if reste > 0:
+                f.pop, f.vie, f.mode, f.assaut, f.cible, f.pause = reste, 1.0, "libre", None, None, .5
+                return True
+        return False
+
     def maj_fidele(self, f, dt):
         ci, cj = int(f.x), int(f.y)
-        if self.eau(ci, cj):
-            self.noyes[f.camp] += f.pop
-            self.effets.append(("noyade", f.x, f.y, f.camp))
-            return False
         if (ci, cj) in self.marais:
             self.noyes[f.camp] += f.pop
             self.effets.append(("englouti", f.x, f.y, f.camp))
             return False
+        if self.eau(ci, cj):                    # tombé à l'eau : il nage vers la rive, sa vie fond vite
+            f.vie -= USURE_EAU * dt
+            if f.vie <= 0:
+                self.noyes[f.camp] += f.pop
+                self.effets.append(("noyade", f.x, f.y, f.camp))
+                return False
+            f.duel, f.pause, f.chemin = None, 0.0, None
+            r = self.rive(f.x, f.y)
+            if r is not None:
+                dx, dy = r[0] - f.x, r[1] - f.y
+                d = math.hypot(dx, dy) or 1
+                pas = min(d, VITESSE_FIDELE * .6 * dt)
+                f.x, f.y = f.x + dx / d * pas, f.y + dy / d * pas
+            f.cible = None
+            return True
+        if f.mode not in ("chevalier", "armageddon"):   # hors d'une demeure, on s'use
+            f.vie -= USURE_DEHORS * dt
+            if f.vie <= 0:
+                self.noyes[f.camp] += f.pop
+                self.effets.append(("epuise", f.x, f.y, f.camp))
+                return False
         if f.duel is not None:                  # en plein combat : on ne bouge pas
             return True
         if f.pause > 0:
             f.pause -= dt
             return True
+        if f.vie < SEUIL_REFUGE and f.mode not in ("chevalier", "armageddon", "refuge"):
+            if f.mode != "libre":               # épuisé : il renonce au drapeau ou à l'assaut
+                f.mode, f.assaut, f.cible = "libre", None, None
+            if not self.constructible(ci, cj):  # pas le choix : il rentre dans une demeure de son camp
+                hab = self.abri(f)
+                if hab is not None:
+                    f.mode, f.assaut, f.chemin = "refuge", (hab.i, hab.j), None
         # comportement selon le mode
         if f.mode == "appel":
             r = self.ralliement[f.camp]
@@ -865,6 +928,12 @@ class Monde:
                 f.mode, f.cible, f.assaut = "libre", None, None
             else:
                 f.cible = (hab.i + .5, hab.j + .5)
+        elif f.mode == "refuge":
+            hab = self.habitations.get(f.assaut)
+            if hab is None or hab.camp != f.camp or hab.pop >= NIVEAUX[hab.niveau][2]:
+                f.mode, f.cible, f.assaut = "libre", None, None
+            else:
+                f.cible = hab.centre()
         elif f.mode == "armageddon":
             if f.cible is None or self.rng.random() < .06:     # on réajuste sa route de temps en temps
                 f.cible = self.vers_arene(f)
@@ -945,6 +1014,14 @@ class Monde:
             if hab is not None and hab.camp != f.camp and math.hypot(hab.i + .5 - f.x, hab.j + .5 - f.y) < .55:
                 self.assaillir(f, hab)
                 return False
+        elif f.mode == "refuge":
+            hab = self.habitations.get(f.assaut)
+            if hab is not None and hab.camp == f.camp:
+                cx, cy = hab.centre()
+                if math.hypot(cx - f.x, cy - f.y) < .55 + .5 * (COTE_EMPRISE[hab.niveau] - 1):
+                    return self.entrer(f, hab)
+            if f.cible is None:             # bloqué : il cherchera une autre demeure
+                f.mode, f.assaut = "libre", None
         elif f.mode == "appel":
             if arrive:
                 f.pause = .4
@@ -1026,6 +1103,7 @@ class Monde:
                             f.cible = g.cible = None
                         elif (g.camp == f.camp and d < .35 and f.mode == g.mode == "appel"
                               and f.duel is None and g.duel is None and f.pause > 0 and g.pause > 0):
+                            f.vie = (f.vie * f.pop + g.vie * g.pop) / (f.pop + g.pop)
                             f.pop += g.pop
                             g.pop = 0
 
@@ -1093,7 +1171,7 @@ class Monde:
             "gag": self.gagnant,
             "ral": [None if r is None else [round(r[0], 2), round(r[1], 2), round(r[2], 1)] for r in self.ralliement],
             "hab": [[h.i, h.j, h.pop, h.niveau, h.camp] for h in self.habitations.values()],
-            "fid": [[f.id, round(f.x, 3), round(f.y, 3), f.pop, f.camp, CODES_MODE[f.mode], f.duel is not None]
+            "fid": [[f.id, round(f.x, 3), round(f.y, 3), f.pop, f.camp, CODES_MODE[f.mode], f.duel is not None, round(f.vie, 2)]
                     for f in self.fideles],
             "mar": [a * N + b for (a, b) in self.marais],
             "nc": self.ncamps,
@@ -1139,9 +1217,10 @@ class Monde:
                 self.marquer_case(*c)
             self.marais = marais
             self.version += 1
-        modes = {"l": "libre", "a": "appel", "s": "assaut", "c": "chevalier"}
-        for k, x, y, p, c, a, duel in d["fid"]:
+        modes = {v: k for k, v in CODES_MODE.items()}
+        for k, x, y, p, c, a, duel, *reste in d["fid"]:
             f = Fidele(int(k), float(x), float(y), int(p), int(c) & 1, modes.get(str(a)[:1], "libre"))
             f.duel = -1 if duel else None
+            f.vie = clamp(float(reste[0]), 0, 1) if reste else 1.0
             self.fideles.append(f)
         self.calculer_influence()

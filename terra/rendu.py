@@ -9,6 +9,7 @@ from .regles import (NIVEAUX, FORCE_MAX, COTE_EMPRISE, N, MAXH, TW, TH, HS, ORIG
                      CAMPS, RAYON_SEISME, clamp)
 
 NV = N + 1
+SEUIL_VIE_ROUGE = .35
 MER_PROFONDE = (22, 66, 138)
 MER_HAUTE = (72, 178, 196)
 DOSSIER_POLICES = os.path.join(os.path.dirname(__file__), "polices")
@@ -717,6 +718,10 @@ class Rendu:
                 for _ in range(14):
                     self.particules.append(Particule(sx + (rng() - .5) * 16, sy - 6, (rng() - .5) * 50,
                                                      -30 - rng() * 30, .9, (140, 128, 116), 2.2, 90))
+            elif typ == "epuise":              # mort d'épuisement : il s'effondre dans un peu de poussière
+                for _ in range(8):
+                    self.particules.append(Particule(sx + (rng() - .5) * 10, sy - 4, (rng() - .5) * 18, -12 - rng() * 10, .8,
+                                                     (150, 140, 128), 2.2, 30))
             elif typ == "noyade":
                 self.anneaux.append([sx, sy, 12, .9, .9, (220, 240, 255)])
                 for _ in range(6):
@@ -898,8 +903,14 @@ class Rendu:
                 else:
                     k = int(t * 8 + o.phase) % 4 if o.pause <= 0 or positions else 0
                     blit(imgs[k], (sx - 10, sy - 28))
+                if o.vie < .97:                 # jauge de vie : verte, puis orange, puis rouge
+                    w = 16
+                    yv = int(sy - 32 - rang)
+                    pygame.draw.rect(s, (12, 14, 24), (int(sx - w / 2) - 1, yv - 1, w + 2, 4))
+                    col = (90, 210, 90) if o.vie > .6 else (240, 180, 60) if o.vie > SEUIL_VIE_ROUGE else (235, 70, 60)
+                    pygame.draw.rect(s, col, (int(sx - w / 2), yv, max(1, int(w * o.vie)), 2))
                 if o.id == selection:
-                    self.jauge(s, sx, sy - 36 - rang, o.pop, o.camp)
+                    self.jauge(s, sx, sy - 40 - rang, o.pop, o.camp)
                 elif zoom >= 1.5 and o.pop >= 7:
                     ch = self.chiffre(o.pop)
                     blit(ch, (sx - ch.get_width() // 2, sy - 40 - rang))
