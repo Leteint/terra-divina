@@ -1006,7 +1006,7 @@ class Menu:
             b.dessiner(ecran)
         if self.message:
             texte(ecran, self.message, (W // 2, H - 60), 16, ROUGE_ERREUR if self.message.startswith(("Échec", "Impossible")) else OR, centre=True)
-        texte(ecran, "Prototype original — Terra Divina", (W - 14, H - 24), 12, (140, 140, 150), droite=True)
+        texte(ecran, "Terra Divina — logiciel libre (GNU GPL v3)", (W - 14, H - 24), 12, (140, 140, 150), droite=True)
         mus = self.app.musique
         etat = "activée" if mus.active else "coupée"
         texte(ecran, f"↑ ↓ + Entrée : choisir   ·   M : musique {etat}", (14, H - 24), 12, (160, 160, 170))

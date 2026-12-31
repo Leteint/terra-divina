@@ -6,6 +6,9 @@ nourrit votre foi, et la foi alimente vos pouvoirs. Face à vous, un dieu rival
 
 Lancement : python terra_divina.py
 Tests sans écran : python terra_divina.py --test DOSSIER
+
+Copyright (C) 2026 Leteint — écrit par Claude (Anthropic).
+Logiciel libre : GNU GPL version 3 ou ultérieure (voir le fichier LICENSE).
 """
 import os
 import sys
