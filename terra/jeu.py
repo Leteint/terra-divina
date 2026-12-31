@@ -28,7 +28,7 @@ DESCRIPTIONS = [
     "Clic : une montagne surgit sur la zone visée, même hors de votre territoire",
     "Clic : vos fidèles en route s'unissent en un chevalier qui part raser l'ennemi",
     "Clic n'importe où : les eaux montent, tout le relief descend d'un niveau",
-    "Clic n'importe où : tous les peuples quittent leurs demeures pour la bataille finale au centre",
+    "Clic n'importe où : bataille finale au centre — le peuple le plus nombreux (pas la foi) l'emporte",
 ]
 ACTIONS = {SEISME: "seisme", APPEL: "appel", MARAIS: "marais", MONTAGNE: "montagne",
            CHEVALIER: "chevalier", DELUGE: "deluge", ARMAGEDDON: "armageddon"}   # pouvoir -> nom de l'action (aussi sur le réseau)

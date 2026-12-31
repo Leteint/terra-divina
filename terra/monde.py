@@ -850,12 +850,21 @@ class Monde:
             if f.t_coup > 0:
                 continue
             f.t_coup = self.rng.uniform(.28, .42)
-            degats = max(1, (f.pop + g.pop) // 12)
-            # le plus fort a plus de chances de toucher, sans que ce soit joué d'avance
-            touche = g if self.rng.random() < f.pop / (f.pop + g.pop) else f
-            touche.pop = max(0, touche.pop - degats)
+            # corps à corps : chaque coup coûte des forces AUX DEUX combattants ; le vainqueur garde
+            # à peu près la différence (40 contre 10 : il en reste ~30). Un peu de hasard en plus.
+            degats = max(1, min(f.pop, g.pop) // 3)
+            f.pop = max(0, f.pop - degats)
+            g.pop = max(0, g.pop - degats)
+            if self.rng.random() < .5 and f.pop and g.pop:
+                chanceux = f if self.rng.random() < .5 else g
+                autre = g if chanceux is f else f
+                autre.pop = max(0, autre.pop - 1)
             self.effets.append(("coup", (f.x + g.x) / 2, (f.y + g.y) / 2, -1))
-            if touche.pop <= 0:
+            if f.pop <= 0 and g.pop <= 0:
+                self.effets.append(("combat", f.x, f.y, -1))
+                continue
+            touche = f if f.pop <= 0 else g if g.pop <= 0 else None
+            if touche is not None:
                 gagnant = g if touche is f else f
                 gagnant.duel = None
                 gagnant.pause = .4
