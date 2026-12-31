@@ -1,0 +1,61 @@
+"""Réglages et constantes de Terra Divina."""
+
+# ---------------------------------------------------------------- monde
+N = 56                      # taille de l'île en cases
+MAXH = 8                    # altitude maximale
+TW, TH, HS = 32, 16, 8      # largeur / hauteur d'une case iso, hauteur d'un niveau (pixels)
+
+# ---------------------------------------------------------------- écran
+W, H = 1280, 720
+FPS = 60
+ZOOM_MIN, ZOOM_MAX = 0.72, 3.0
+
+ORIGINE_X = N * TW // 2 + 4
+ORIGINE_Y = MAXH * HS + 40
+SURF_W = N * TW + 8
+SURF_H = N * TH + MAXH * HS + 48
+
+# ---------------------------------------------------------------- règles
+COUT_CASE = 1.0             # foi dépensée par sommet déplacé
+FOI_DEPART = 80.0
+FOI_PAR_HABITANT = 0.015    # foi gagnée par habitant et par seconde
+CROISSANCE = 3.0            # secondes pour gagner un habitant
+VITESSE_FIDELE = 1.4        # cases par seconde
+MAX_FIDELES = 110           # fidèles en route au maximum, par camp
+
+NIVEAUX = [  # (nom, surface plate minimale, capacité)
+    ("Tente", 1, 3),
+    ("Hutte", 5, 6),
+    ("Maison", 10, 12),
+    ("Manoir", 16, 24),
+    ("Château", 22, 40),
+]
+
+# pouvoirs divins : (nom, coût en foi, touche)
+MODELER, SEISME, APPEL = 0, 1, 2
+POUVOIRS = [
+    ("Modeler la terre", 0, "1"),
+    ("Séisme", 150, "2"),
+    ("Appel aux armes", 40, "3"),
+]
+RAYON_SEISME = 3
+DUREE_APPEL = 30.0          # secondes pendant lesquelles le drapeau de ralliement reste planté
+
+INFLUENCE_HAB = 4           # rayon d'action du dieu autour d'une habitation (+ son niveau)
+INFLUENCE_FIDELE = 3        # ... et autour d'un fidèle en route
+
+CAMPS = [  # (nom, couleur principale, couleur sombre, couleur de toit)
+    ("Bleu", (66, 118, 236), (34, 60, 140), (70, 92, 150)),
+    ("Rouge", (222, 64, 52), (120, 30, 26), (172, 62, 44)),
+]
+DEPARTS = [(.27, .27), (.73, .73)]   # positions de départ (fraction de l'île)
+
+# ---------------------------------------------------------------- réseau local
+PORT_TCP = 47810
+PORT_UDP = 47811            # annonce des parties sur le réseau local
+VERSION_PROTO = 2
+CADENCE_RESEAU = 1 / 15     # l'hôte envoie l'état du monde 15 fois par seconde
+
+
+def clamp(v, a, b):
+    return a if v < a else b if v > b else v
