@@ -610,6 +610,7 @@ class Rendu:
     def regler_details(self, details):
         self.niveau = NIVEAUX_DETAIL.get(details, 0)
         self.terrain = None             # tout le terrain sera redessiné
+        self.tuiles, self.hd_e = {}, None
         self.version = -1
         self.oiseaux = []
 
@@ -926,6 +927,14 @@ class Rendu:
         cadre = pygame.Rect(tx * TUILE, ty * TUILE, TUILE + 2, TUILE + 2)      # +2 : les tuiles se chevauchent
         r = cadre if zone is None else cadre.clip(zone)
         if not r.w or not r.h:
+            return
+        if self.niveau < 2:             # détails moyens : le terrain ordinaire agrandi en douceur, gardé en tuile
+            u = cadre.clip(self.terrain.get_rect())
+            surf.fill(MER_PROFONDE)
+            if u.w and u.h:
+                x0, y0 = round((u.x - cadre.x) * e), round((u.y - cadre.y) * e)
+                x1, y1 = round((u.right - cadre.x) * e), round((u.bottom - cadre.y) * e)
+                surf.blit(pygame.transform.smoothscale(self.terrain.subsurface(u), (x1 - x0, y1 - y0)), (x0, y0))
             return
         d = Pinceau(surf, e, cadre.x, cadre.y)
         clip = pygame.Rect(math.floor((r.x - cadre.x) * e), math.floor((r.y - cadre.y) * e),
