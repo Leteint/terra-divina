@@ -73,7 +73,7 @@ Juego libre y gratuito (GNU GPL v3): sin publicidad, sin compras, sin cuenta, si
 ## de-DE
 
 **Kurzbeschreibung**
-Forme das Land, führe deine Gläubigen und dränge die rivalisierenden Götter zurück.
+Forme das Land, führe dein Volk und dränge die rivalisierenden Götter zurück.
 
 **Vollständige Beschreibung**
 Du bist ein Gott. Deine Gläubigen bauen dort, wo das Land eben ist: Hebe und senke den Boden, um ihnen weite Ebenen zu schenken, und schlage Landbrücken über das Meer bis zum rivalisierenden Volk.
