@@ -9,6 +9,7 @@ Un « god game » original, en Python. Vous êtes un dieu : vous modelez la terr
 ## En bref
 
 - **De 2 à 4 peuples**, chacun sur son île : élevez la terre dans la mer pour jeter un pont vers l'ennemi (l'ordinateur sait le faire aussi). À 3 ou 4, c'est chacun pour soi : un peuple qui perd tous ses habitants est éliminé (son joueur regarde la suite), le dernier en vie l'emporte. Chaque place est tenue par un joueur ou par l'ordinateur.
+- **Deux contre deux** : à 4, on peut jouer en équipes, les bleus et les verts (les deux îles voisines d'un même côté) contre les rouges et les jaunes. Les alliés ne se combattent pas et ne prennent pas les demeures l'un de l'autre. Leur chevalier et l'Armageddon ne visent que l'équipe adverse. Un peuple allié éliminé regarde son partenaire finir la partie ; l'équipe qui reste gagne. Les sorts de terrain (séisme, déluge…) frappent en revanche tout le monde : attention à ne pas noyer son allié.
 - **Cinq rangs de fidèles**, selon leur force : vagabond, paysan, milicien, chevalier, prince. Survolez-les pour voir leur jauge de force. Deux ennemis qui se croisent se battent en duel, coup après coup.
 - **Cinq niveaux d'habitations**, de la tente au château : plus la terrasse plate est grande, plus la maison grandit.
 - **Huit pouvoirs**, chacun à prix fixe en foi : modeler la terre, séisme, appel aux armes, marécage, montagne, chevalier, déluge et Armageddon.
@@ -49,7 +50,7 @@ Avec Tailscale, on peut aussi jouer entre deux sites : il suffit de taper l'adre
 
 Si un joueur se déconnecte, l'ordinateur prend sa place.
 
-**Nombre de peuples** : dans **Partie en réseau local**, le premier bouton choisit 2, 3 ou 4 peuples (bleus, rouges, verts, jaunes). Contre l'ordinateur, la page **Jouer contre l'ordinateur** choisit de même 1, 2 ou 3 dieux rivaux.
+**Nombre de peuples** : dans **Partie en réseau local**, le premier bouton choisit 2, 3 ou 4 peuples (bleus, rouges, verts, jaunes), ou **4, deux contre deux**. Contre l'ordinateur, la page **Jouer contre l'ordinateur** choisit de même 1, 2 ou 3 dieux rivaux, ou **Équipes** : vous et les verts (joués par l'ordinateur) contre les rouges et les jaunes.
 
 **Héberger** : l'hôte joue les bleus ; les joueurs qui arrivent ont les rouges, puis les verts, puis les jaunes. La partie démarre seule quand toutes les places sont prises, ou plus tôt avec **Lancer la partie maintenant** : l'ordinateur prend alors les places libres.
 
@@ -87,7 +88,8 @@ Les touches du clavier se changent une à une dans **Paramètres → Touches du 
 - La force d'un groupe est la somme des forces de ceux qui le composent ; elle se conserve quand ils fondent une demeure, en sortent ou fusionnent (chevalier, Armageddon).
 - Un groupe plus fort qu'une habitation ennemie (habitants × force de la demeure) la conquiert ; les duels et l'Armageddon se jouent sur la force totale.
 - L'apparence d'un fidèle dépend de sa force : vagabond, paysan, milicien, chevalier, prince. En le survolant (souris ou curseur clavier), on voit sa jauge de force.
-- **Hors d'une demeure, un fidèle s'use** : sa jauge de vie (petite barre au-dessus de lui) se vide en 80 s. Il ne se laisse pas mourir : sous un tiers, s'il ne peut pas bâtir là où il est, il quitte le drapeau ou l'assaut et rentre dans la demeure la plus proche de son camp qui a de la place (sa force s'y ajoute). Le chevalier et les combattants de l'Armageddon ne s'usent pas.
+- **Hors d'une demeure, un fidèle s'use** : sa jauge de vie (petite barre au-dessus de lui) se vide en 80 s. Il ne se laisse pas mourir : sous un tiers, s'il ne peut pas bâtir là où il est, il quitte le drapeau ou l'assaut et rentre dans la demeure la plus proche de son camp qui a de la place (sa force s'y ajoute). Le chevalier et les combattants de l'Armageddon ne s'usent pas, sauf ceux qu'aucun chemin ne mène à l'arène : ils s'épuisent en quelques secondes.
+- **L'Armageddon dure au plus 2 minutes** (compte à rebours en haut de l'écran) : ensuite, le peuple ou l'équipe le plus fort l'emporte et la terre engloutit les autres. Une bataille finale ne peut donc plus rester bloquée.
 - **Tombé à l'eau, il ne meurt pas tout de suite** : il nage vers la rive la plus proche, mais sa vie fond en 5 s. Le marécage, lui, engloutit sur-le-champ, mais chaque case de marécage ne fait qu'une victime : elle disparaît ensuite.
 - Deux fidèles ennemis qui se croisent se battent en duel, coup après coup : le plus fort a plus de chances de l'emporter.
 - On ne peut modeler que sur son territoire : les pointillés autour de ses habitations et de ses fidèles.

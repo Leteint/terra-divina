@@ -2,6 +2,7 @@
 import math
 import random
 
+from .monde import emprise
 from .regles import N, FORCE_NIVEAU, POUVOIRS, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, NIVEAUX
 
 NIVEAUX_IA = {  # délai entre deux décisions (s), réserve de foi, agressivité, paix initiale (s), supériorité exigée
@@ -81,7 +82,7 @@ class IA:
 
     def est_cible(self, camp):
         """Habitation visable : un ennemi ; à 3 ou 4 peuples, de préférence le peuple visé."""
-        return camp != self.camp and (self.cible is None or self.monde.ncamps <= 2 or camp == self.cible)
+        return self.monde.hostile(camp, self.camp) and (self.cible is None or self.monde.ncamps <= 2 or camp == self.cible)
 
     def force_des_autres(self):
         m = self.monde
@@ -99,9 +100,9 @@ class IA:
         force = sum(h.pop // 2 * FORCE_NIVEAU[h.niveau] for h in mes_hab if h.pop >= 4) + \
             sum(f.pop for f in m.fideles if f.camp == c)
         cibles = []
-        ecrasant = sum(h.force() for h in mes_hab) > 6 * max(1, sum(g.force() for g in m.habitations.values() if g.camp != c))
+        ecrasant = sum(h.force() for h in mes_hab) > 6 * max(1, sum(g.force() for g in m.habitations.values() if m.hostile(g.camp, c)))
         for h in m.habitations.values():
-            if h.camp == c:
+            if not m.hostile(h.camp, c):
                 continue
             dist = min(math.hypot(h.i - a.i, h.j - a.j) for a in mes_hab)
             if dist <= (16 if m.ncamps < 2 else 30) or ecrasant:
@@ -122,7 +123,7 @@ class IA:
         m, c = self.monde, self.camp
         ennemies = [h for h in m.habitations.values() if self.est_cible(h.camp) and h.niveau >= niveau_min]
         if not ennemies:
-            ennemies = [h for h in m.habitations.values() if h.camp != c and h.niveau >= niveau_min]
+            ennemies = [h for h in m.habitations.values() if m.hostile(h.camp, c) and h.niveau >= niveau_min]
         if not ennemies:
             return None
         return max(ennemies, key=lambda h: sum(g.pop for g in m.habitations.values()
@@ -146,8 +147,8 @@ class IA:
         if libre >= POUVOIRS[ARMAGEDDON][1] + 50 and not m.armageddon:
             exige = max(1.05, 1.5 - max(0.0, m.temps - 720) / 480 * .45)
             fmax, fsomme = self.force_des_autres()
-            moi = m.stats(c)[0]
-            if moi > exige * max(1, fmax) and moi > .8 * fsomme and m.armageddon_(c) is None:
+            moi = sum(m.stats(k)[0] for k in [c] + m.allies(c))      # en équipes : la force de toute l'équipe
+            if moi > exige * max(1, fsomme if m.en_equipes else fmax) and moi > .8 * fsomme and m.armageddon_(c) is None:
                 return True
         # le déluge (difficile), si l'ennemi vit plus bas que nous
         if self.niveau == "difficile" and libre >= POUVOIRS[DELUGE][1] + 100:
@@ -157,8 +158,8 @@ class IA:
         cible = self.foyer_ennemi(1)
         if cible is None:
             return False
-        if any(g.camp == c and abs(g.i - cible.i) <= 4 and abs(g.j - cible.j) <= 4 for g in m.habitations.values()):
-            return False                  # jamais sur ses propres habitations
+        if any(not m.hostile(g.camp, c) and abs(g.i - cible.i) <= 4 and abs(g.j - cible.j) <= 4 for g in m.habitations.values()):
+            return False                  # jamais sur ses propres habitations (ni sur celles d'un allié)
         # la montagne (difficile) sur les grandes demeures, sinon le marécage
         if self.niveau == "difficile" and cible.niveau >= 3 and libre >= POUVOIRS[MONTAGNE][1] + 60:
             if m.montagne(c, cible.i, cible.j) is None:
@@ -174,7 +175,7 @@ class IA:
             return False
         seuil = 3 if m.foi[c] < 400 else 1
         grandes = [h for h in m.habitations.values() if self.est_cible(h.camp) and h.niveau >= seuil] or \
-            [h for h in m.habitations.values() if h.camp != c and h.niveau >= seuil]
+            [h for h in m.habitations.values() if m.hostile(h.camp, c) and h.niveau >= seuil]
         if not grandes:
             self.t_seisme = 30
             return False
@@ -182,7 +183,7 @@ class IA:
         best = max(grandes, key=lambda h: sum(g.pop for g in m.habitations.values()
                                               if g.camp == h.camp and abs(g.i - h.i) <= 3 and abs(g.j - h.j) <= 3))
         mes_proches = sum(1 for g in m.habitations.values()
-                          if g.camp == c and abs(g.i - best.i) <= 4 and abs(g.j - best.j) <= 4)
+                          if not m.hostile(g.camp, c) and abs(g.i - best.i) <= 4 and abs(g.j - best.j) <= 4)
         if mes_proches:
             self.t_seisme = 20
             return False
@@ -230,21 +231,25 @@ class IA:
             poids = [(len(NIVEAUX) - h.niveau) ** 2 for h in mes_hab]
             hab = self.rng.choices(mes_hab, poids)[0]
             ci, cj, cible = hab.i, hab.j, m.plate(hab.i, hab.j)
+            cx, cy = hab.centre()              # centre réel de l'emprise (une demeure 2×2 déborde d'un côté)
         else:
             fid = [f for f in m.fideles if f.camp == c]
             if not fid:
                 return
             f = self.rng.choice(fid)
             ci, cj = int(f.x), int(f.y)
+            cx, cy = ci + .5, cj + .5
             cible = max(1, round(m.altitude(f.x, f.y)))
         if cible is None:
             return
-        protege = {(h.i, h.j) for h in mes_hab if (h.i, h.j) != (ci, cj)}
+        protege = {case for h in mes_hab if (h.i, h.j) != (ci, cj) for case in emprise(h.i, h.j, h.niveau)}
         candidats = []
-        for a in range(ci - 2, ci + 4):
-            for b in range(cj - 2, cj + 4):
+        for a in range(math.ceil(cx - 2.6), math.floor(cx + 2.6) + 1):     # sommets autour du centre, à ±2,5
+            for b in range(math.ceil(cy - 2.6), math.floor(cy + 2.6) + 1):
                 if 0 < a < N and 0 < b < N and m.h[a][b] != cible and m.peut_agir(c, a, b):
-                    candidats.append((abs(a - ci - .5) + abs(b - cj - .5), a, b))
+                    # petit tirage au sort entre coins à égale distance : sans lui, l'ordinateur aplanit
+                    # toujours vers les petites coordonnées, ce qui avantage certaines îles
+                    candidats.append((abs(a - cx) + abs(b - cy) + self.rng.random() * .1, a, b))
         candidats.sort()
         for _, a, b in candidats[:6]:
             d = 1 if m.h[a][b] < cible else -1

@@ -60,6 +60,7 @@ RAYON_MONTAGNE = 3
 HAUTEUR_MONTAGNE = 4        # niveaux ajoutés au sommet de la montagne
 RAYON_SEISME = 3
 DUREE_RASSEMBLEMENT = 45.0  # durée maximale du rassemblement du chevalier (on peut y mettre fin avant)
+DUREE_ARMAGEDDON = 120.0    # au-delà, la bataille finale est tranchée : le camp le plus fort l'emporte
 DUREE_APPEL = 30.0          # secondes pendant lesquelles le drapeau de ralliement reste planté
 
 INFLUENCE_HAB = 4           # rayon d'action du dieu autour d'une habitation (+ son niveau)
@@ -85,6 +86,13 @@ def iles(ncamps):
 
 
 DEPARTS = iles(2)          # compatibilité : départs du duel
+
+
+def equipes_de(ncamps, equipes):
+    """N° d'équipe de chaque peuple. En équipes (à 4) : bleus + verts (îles de gauche) contre rouges + jaunes."""
+    if equipes and ncamps == 4:
+        return [0, 1, 0, 1]
+    return list(range(MAX_CAMPS))
 
 # ---------------------------------------------------------------- réseau local
 PORT_TCP = 47810

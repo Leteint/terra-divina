@@ -6,7 +6,7 @@ import threading
 
 import pygame
 
-from .regles import (N, W, H, FPS, MAXH, ZOOM_MIN, ZOOM_MAX, SURF_W, SURF_H, CAMPS, DEPARTS, NOMS_PEUPLES, MAX_CAMPS,
+from .regles import (DUREE_ARMAGEDDON, N, W, H, FPS, MAXH, ZOOM_MIN, ZOOM_MAX, SURF_W, SURF_H, CAMPS, DEPARTS, NOMS_PEUPLES, MAX_CAMPS,
                      POUVOIRS, MODELER, SEISME, APPEL, MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, NIVEAUX,
                      CADENCE_RESEAU, PORT_TCP, FORCE_NIVEAU, COTE_EMPRISE, clamp)
 from .monde import Monde
@@ -108,10 +108,11 @@ class Partie:
     """mode : "solo" (contre l'IA), "bac" (bac à sable), "hote" (joue les bleus face à un joueur du réseau),
     "serveur" (ne joue pas : deux joueurs du réseau s'affrontent), "client" ou "demo" (fond du menu)."""
 
-    def __init__(self, app, mode, niveau_ia="normal", connexion=None, hote=None, camp=None, peuples=2):
+    def __init__(self, app, mode, niveau_ia="normal", connexion=None, hote=None, camp=None, peuples=2, equipes=False):
         self.app = app
         self.mode = mode
         self.peuples = peuples              # nombre de peuples (2 à 4)
+        self.equipes = equipes and peuples == 4   # 2 contre 2 : bleus + verts contre rouges + jaunes
         self.niveau_ia = niveau_ia
         self.connexion = connexion
         self.hote = hote
@@ -160,7 +161,8 @@ class Partie:
             self.monde = Monde(generer=False)
             self.monde.sales = None
         else:
-            self.monde = Monde(camps=1 if self.mode == "bac" else self.peuples, influence=self.mode != "bac")
+            self.monde = Monde(camps=1 if self.mode == "bac" else self.peuples, influence=self.mode != "bac",
+                               equipes=self.equipes and self.mode != "bac")
         self.ias = []
         if self.mode == "solo":
             self.ias = [IA(self.monde, c, self.niveau_ia) for c in range(1, self.peuples)]
@@ -182,7 +184,9 @@ class Partie:
         self.kc = (int(fx * N), int(fy * N))
         if self.mode in ("solo", "hote", "client", "serveur"):
             n = self.monde.ncamps
-            if n > 2:
+            if self.monde.en_equipes:
+                self.dire("Deux contre deux : bleus et verts contre rouges et jaunes", OR, 9)
+            elif n > 2:
                 self.dire(f"{n} peuples, chacun sur son île : le dernier en vie l'emporte", OR, 9)
             self.dire("Élevez la terre dans la mer pour jeter un pont vers l'ennemi", OR, 9)
 
@@ -918,27 +922,37 @@ class Partie:
         texte(ecran, f"{nh}", (x + 13, 14), 18, TEXTE, gras=True)
         texte(ecran, f"{nf} en route", (x + 13, 35), 11, GRIS)
         if duel:                            # part de force de chaque peuple
+            ordre = sorted(range(m.ncamps), key=lambda k: (m.equipe[k], k))    # en équipes : alliés côte à côte
             forces = [m.stats(k)[0] for k in range(m.ncamps)]
             tot = sum(forces)
             r = pygame.Rect(720, 22, 300, 16)
             pygame.draw.rect(ecran, (40, 40, 50), r, border_radius=8)
             x0 = r.x
-            for k, f in enumerate(forces):
+            for n, k in enumerate(ordre):
+                f = forces[k]
                 w = r.w * (f / tot if tot else 1 / m.ncamps)
-                if k == m.ncamps - 1:
+                if n == m.ncamps - 1:
                     w = r.right - x0
+                if m.en_equipes and n and m.equipe[k] != m.equipe[ordre[n - 1]]:
+                    pygame.draw.line(ecran, OR, (int(x0), r.y - 3), (int(x0), r.bottom + 2), 2)
                 if w >= 1:
                     pygame.draw.rect(ecran, CAMPS[k][1], (int(x0), r.y, int(w + .5), r.h))
                     if w > 34:
                         texte(ecran, str(f), (int(x0 + w / 2), r.y), 12, (255, 255, 255), gras=True, centre=True)
                 x0 += w
             pygame.draw.rect(ecran, OR, r, 1, border_radius=3)
+            if m.en_equipes:
+                texte(ecran, "Équipes", (r.x - 8, r.y), 12, OR, gras=True, droite=True)
             if m.ncamps == 2:
                 texte(ecran, "Bleu", (r.x - 8, r.y), 12, CAMPS[0][1], gras=True, droite=True)
                 texte(ecran, "Rouge", (r.right + 8, r.y), 12, CAMPS[1][1], gras=True)
         mm, ss = divmod(int(m.temps), 60)
         texte(ecran, f"{mm:02d}:{ss:02d}", (W - 22, 13), 16, TEXTE, gras=True, droite=True)
         texte(ecran, f"zoom {self.cam.zoom * 100:.0f} %", (W - 22, 34), 12, GRIS, droite=True)
+        if m.armageddon and m.gagnant is None:
+            reste = max(0, int(DUREE_ARMAGEDDON - m.t_armageddon))
+            texte(ecran, f"Bataille finale : encore {reste // 60}:{reste % 60:02d}, puis le plus fort l'emporte",
+                  (W // 2, 64), 15, (255, 120, 100), gras=True, centre=True)
         # ---- pouvoirs
         souris = pygame.mouse.get_pos() if not self.app.tactile else (-99, -99)
         if self.app.tactile:
@@ -1026,7 +1040,8 @@ class Partie:
         if self.attente_etat:
             texte(ecran, "Connexion à l'hôte…", (W // 2, H // 2), 28, OR, serif=True, centre=True)
         if c in m.elimines and m.gagnant is None:
-            texte(ecran, "Votre peuple a disparu — vous regardez la suite   ·   Échap : menu", (W // 2, H - 122), 18,
+            texte(ecran, "Votre peuple a disparu — " + ("votre allié se bat encore" if m.allies(c) else "vous regardez la suite")
+                  + "   ·   Échap : menu", (W // 2, H - 122), 18,
                   ROUGE_ERREUR, gras=True, centre=True)
         if m.gagnant is not None:
             self.ecran_fin(ecran)
@@ -1103,7 +1118,9 @@ class Partie:
             ("But", "aplanissez : vos fidèles bâtissent plus grand"),
             ("", "vous n'agissez que sur votre territoire (pointillés)"),
         ]
-        if self.monde.ncamps > 1:
+        if self.monde.en_equipes:
+            lignes.append(("", "avec votre allié, faites disparaître l'équipe adverse"))
+        elif self.monde.ncamps > 1:
             lignes.append(("", "faites disparaître le peuple adverse pour gagner"))
         lignes.append(("", "F1 : masquer cette aide"))
         r = pygame.Rect(W - 470, 66, 458, 22 + 21 * len(lignes))
@@ -1117,17 +1134,24 @@ class Partie:
         voile = pygame.Surface((W, H), pygame.SRCALPHA)
         voile.fill((6, 8, 16, int(200 * a)))
         ecran.blit(voile, (0, 0))
-        gagne = self.monde.gagnant == self.camp
-        img = titre_dore("Victoire !" if gagne else "Défaite…", 62)
-        if not gagne:
+        m = self.monde
+        gagne = m.gagnant is not None and not m.hostile(m.gagnant, self.camp) and not self.spectateur
+        img = titre_dore("Victoire !" if gagne else "Fin de la partie" if self.spectateur else "Défaite…", 62)
+        if not gagne and not self.spectateur:
             img = img.copy()
             img.fill((255, 150, 140, 255), special_flags=pygame.BLEND_RGBA_MULT)
         img.set_alpha(int(255 * a))
         ecran.blit(img, (W // 2 - img.get_width() // 2, 18))
         mm, ss = divmod(int(self.monde.temps), 60)
         nom_g = NOMS_PEUPLES[self.monde.gagnant] if self.monde.gagnant is not None else "?"
-        sous = ("Votre peuple règne seul sur l'île." if gagne else
-                "Votre peuple a disparu de l'île." if self.monde.ncamps <= 2 else f"Les {nom_g} règnent seuls sur les îles.")
+        if m.en_equipes:
+            eq = [NOMS_PEUPLES[k] for k in range(m.ncamps) if not m.hostile(k, m.gagnant)] if m.gagnant is not None else []
+            sous = ("Votre équipe règne sur les îles." if gagne else f"Les {' et les '.join(eq)} règnent sur les îles.")
+        elif self.spectateur:
+            sous = f"Les {nom_g} règnent seuls sur {'l’île' if m.ncamps <= 2 else 'les îles'}."
+        else:
+            sous = ("Votre peuple règne seul sur l'île." if gagne else
+                    "Votre peuple a disparu de l'île." if self.monde.ncamps <= 2 else f"Les {nom_g} règnent seuls sur les îles.")
         texte(ecran, f"{sous}   ·   durée {mm} min {ss:02d} s", (W // 2, 104), 18, TEXTE, centre=True)
         retro = self.retro if self.mode == "client" else self.monde.retrospective()
         if retro and len(retro.get("hist", [])) >= 2:
@@ -1218,6 +1242,8 @@ class Partie:
             bas = y0 + rh - 18                  # ligne de base des barres
             col = CAMPS[c][1]
             texte(s, noms[c], (zone.x - 8, y0 + rh // 2 - 18), 13, melange(col, (255, 255, 255), .35), gras=True, droite=True)
+            if self.monde.en_equipes:
+                texte(s, f"équipe {self.monde.equipe[c] + 1}", (zone.x - 8, y0 + rh // 2 - 2), 10, GRIS, droite=True, ombre=False)
             pygame.draw.line(s, (50, 56, 78), (zone.x, bas), (zone.right, bas))
             fin = next((e[0] for e in jr if e[1] == c and e[2] == "elimine"), None)
             if fin is not None:                 # peuple éliminé : une croix à l'heure de sa disparition
@@ -1353,16 +1379,19 @@ class Menu:
             b.append(Bouton((W // 2 + 20, 650, 280, 40), "Retour", lambda: self.aller("parametres"), 17))
         elif self.page == "solo":
             n_riv = self.app.peuples - 1
-            bouton(0, f"Rivaux : {n_riv}" + (" (duel, deux îles)" if n_riv == 1 else f" ({n_riv + 1} peuples, quatre îles)"),
-                   self.peuples_suivants, "cliquer pour changer : 1, 2 ou 3 dieux rivaux", largeur=460)
+            txt = ("Rivaux : 1 (duel, deux îles)" if n_riv == 1 else
+                   "Équipes : vous et les verts contre 2" if self.app.equipes else f"Rivaux : {n_riv} ({n_riv + 1} peuples, quatre îles)")
+            bouton(0, txt, self.peuples_suivants, "cliquer pour changer : 1, 2, 3 rivaux ou 2 contre 2", largeur=460)
             for n, (niv, sous) in enumerate((("facile", "il prend son temps"), ("normal", "un adversaire honnête"),
                                              ("difficile", "rapide et agressif"))):
-                bouton(n + 1, niv.capitalize(), (lambda nv=niv: self.app.aller(Partie(self.app, "solo", nv, peuples=self.app.peuples))),
+                bouton(n + 1, niv.capitalize(), (lambda nv=niv: self.app.aller(Partie(self.app, "solo", nv, peuples=self.app.peuples,
+                                                                                       equipes=self.app.equipes))),
                        sous, largeur=460)
             bouton(4, "Retour", lambda: self.aller("principal"), largeur=460)
         elif self.page == "reseau":
             n = self.app.peuples
-            bouton(0, f"Peuples : {n}", self.peuples_suivants, "2, 3 ou 4 ; les places libres : l'ordinateur", largeur=460)
+            bouton(0, "Peuples : 4, deux contre deux" if self.app.equipes else f"Peuples : {n}, chacun pour soi" if n > 2 else f"Peuples : {n}",
+                   self.peuples_suivants, "2, 3, 4 ou 2 contre 2 ; les places libres : l'ordinateur", largeur=460)
             bouton(1, "Héberger une partie", self.heberger, f"vous jouez les bleus, jusqu'à {n - 1} autre{'s' if n > 2 else ''} joueur{'s' if n > 2 else ''}",
                    largeur=460)
             bouton(2, "Rejoindre une partie", lambda: self.aller("rejoindre"), "un PC ou un téléphone qui héberge", largeur=460)
@@ -1421,7 +1450,11 @@ class Menu:
         self.construire()
 
     def peuples_suivants(self):
-        self.app.peuples = 2 + (self.app.peuples - 1) % 3        # 2 -> 3 -> 4 -> 2
+        a = self.app                                            # 2 -> 3 -> 4 -> 4 en équipes -> 2
+        if a.peuples == 4 and not a.equipes:
+            a.equipes = True
+        else:
+            a.peuples, a.equipes = 2 + (a.peuples - 1) % 3, False
         self.construire()
 
     def lancer_reseau(self):
@@ -1431,7 +1464,8 @@ class Menu:
             return
         hote.clore_inscriptions()
         mode = "serveur" if hote.serveur else "hote"
-        self.app.aller(Partie(self.app, mode, connexion=hote.connexion, hote=hote, peuples=self.app.peuples))
+        self.app.aller(Partie(self.app, mode, connexion=hote.connexion, hote=hote, peuples=self.app.peuples,
+                              equipes=self.app.equipes))
 
     def heberger(self, serveur=False):
         n = self.app.peuples
@@ -1439,7 +1473,7 @@ class Menu:
         try:
             nom = f"Partie de {nom_appareil()}" if not serveur else f"Serveur {nom_appareil()}"
             if n > 2:
-                nom = f"{nom[:22]} ({n} peuples)"
+                nom = f"{nom[:22]} ({'2 contre 2' if self.app.equipes else f'{n} peuples'})"
             self.hote = reseau.Hote(nom[:34], places=places, serveur=serveur)
         except OSError as e:
             self.aller("reseau", f"Impossible d'ouvrir le port {PORT_TCP} : {e.strerror or e}")
@@ -1639,6 +1673,7 @@ class Application:
         self.defilement_bord = not ANDROID  # défilement quand la souris touche le bord de l'écran
         self.param = Parametres()
         self.peuples = 2                    # choisi dans le menu : 2, 3 ou 4 peuples
+        self.equipes = False                # à 4 : deux contre deux
         self.musique = Musique(self.param.musique_active, self.param.musique)
         self.scene = None
         self.scene = Menu(self)
