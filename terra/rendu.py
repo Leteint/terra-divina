@@ -2,6 +2,7 @@
 import math
 import os
 import random
+import time
 
 import pygame
 
@@ -90,18 +91,82 @@ def eclairage_pente(gx, gy):
 
 
 # ====================================================================== sprites
-def _pg(s, col, pts, contour=True):
-    pygame.draw.polygon(s, col, pts)
+class Pinceau:
+    """Dessine sur la surface `s` des formes données en coordonnées « monde » : écran = (monde − origine) × e.
+    À e = 1 et origine (0, 0), c'est exactement pygame.draw. Les traits s'épaississent moins vite que le zoom
+    (e^0,6) : en zoomant, les contours restent fins et les petits détails apparaissent."""
+
+    def __init__(self, s, e=1.0, ox=0.0, oy=0.0):
+        self.s, self.e, self.ox, self.oy = s, e, ox, oy
+        self.brut = e == 1 and not ox and not oy
+        self.kl = 1.0 if e == 1 else e ** .6
+
+    def pt(self, p):
+        if self.brut:
+            return p
+        return ((p[0] - self.ox) * self.e, (p[1] - self.oy) * self.e)
+
+    def l(self, w):
+        return max(1, round(w * self.kl)) if w else 0
+
+    def _r(self, r):
+        if self.brut:
+            return r
+        x0, y0 = self.pt((r[0], r[1]))
+        x1, y1 = self.pt((r[0] + r[2], r[1] + r[3]))
+        return pygame.Rect(round(x0), round(y0), max(1, round(x1) - round(x0)), max(1, round(y1) - round(y0)))
+
+    def poly(self, col, pts, w=0):
+        pygame.draw.polygon(self.s, col, [self.pt(q) for q in pts], self.l(w))
+
+    def ligne(self, col, a, b, w=1):
+        pygame.draw.line(self.s, col, self.pt(a), self.pt(b), self.l(w))
+
+    def lignes(self, col, ferme, pts, w=1):
+        pygame.draw.lines(self.s, col, ferme, [self.pt(q) for q in pts], self.l(w))
+
+    def cercle(self, col, c, r, w=0):
+        pygame.draw.circle(self.s, col, self.pt(c), r * self.e, self.l(w))
+
+    def ellipse(self, col, r, w=0):
+        pygame.draw.ellipse(self.s, col, self._r(r), self.l(w))
+
+    def arc(self, col, r, a0, a1, w=1):
+        pygame.draw.arc(self.s, col, self._r(r), a0, a1, self.l(w))
+
+    def rect(self, col, r, w=0, **rayons):
+        if not self.brut:
+            rayons = {k: max(1, round(v * self.e)) for k, v in rayons.items()}
+        pygame.draw.rect(self.s, col, self._r(r), self.l(w), **rayons)
+
+    def point(self, col, p):
+        if self.brut:
+            self.s.set_at((int(p[0]), int(p[1])), col)
+        else:
+            x, y = self.pt(p)
+            k = max(1, round(self.e))
+            self.s.fill(col, (round(x), round(y), k, k))
+
+    @property
+    def hd(self):
+        """Assez agrandi pour ajouter des détails fins."""
+        return self.e >= 1.6
+
+
+def _pg(d, col, pts, contour=True):
+    d.poly(col, pts)
     if contour:
-        pygame.draw.polygon(s, teinte(col, .72), pts, 1)
+        d.poly(teinte(col, .72), pts, 1)
 
 
 class Croquis:
     """Petit outil pour dessiner des volumes isométriques dans un sprite."""
 
-    def __init__(self, taille=(104, 104), ancre=(52, 82), k=1.0, kz=1.0):
-        """k : échelle au sol (emprise de la demeure), kz : échelle des hauteurs."""
-        self.s = pygame.Surface(taille, pygame.SRCALPHA)
+    def __init__(self, taille=(104, 104), ancre=(52, 82), k=1.0, kz=1.0, e=1.0):
+        """k : échelle au sol (emprise de la demeure), kz : échelle des hauteurs, e : agrandissement du dessin."""
+        self.e = e
+        self.s = pygame.Surface((math.ceil(taille[0] * e), math.ceil(taille[1] * e)), pygame.SRCALPHA)
+        self.d = Pinceau(self.s, e)
         self.ax, self.ay = ancre
         self.k, self.kz = k, kz
 
@@ -113,7 +178,7 @@ class Croquis:
         o = pygame.Surface(self.s.get_size(), pygame.SRCALPHA)
         pts = [self.p(ox - a + decal, oy + b + decal * .4), self.p(ox + a + decal, oy + b + decal * .4),
                self.p(ox + a + decal, oy - b + decal * .4), self.p(ox - a + decal, oy - b + decal * .4)]
-        pygame.draw.polygon(o, (0, 0, 0, alpha), pts)
+        Pinceau(o, self.e).poly((0, 0, 0, alpha), pts)
         self.s.blit(o, (0, 0))
 
     def boite(self, ox, oy, a, b, h, mur, z0=0.0, toit=None, couleur_toit=None, toit_h=0.0, haut=None):
@@ -121,29 +186,44 @@ class Croquis:
         L, F, R, B = p(ox - a, oy + b, z0), p(ox + a, oy + b, z0), p(ox + a, oy - b, z0), p(ox - a, oy - b, z0)
         up = lambda P, dz=h: (P[0], P[1] - dz)
         Lh, Fh, Rh, Bh = up(L), up(F), up(R), up(B)
-        _pg(self.s, teinte(mur, 1.0), [L, F, Fh, Lh])
-        _pg(self.s, teinte(mur, .74), [F, R, Rh, Fh])
+        d = self.d
+        _pg(d, teinte(mur, 1.0), [L, F, Fh, Lh])
+        _pg(d, teinte(mur, .74), [F, R, Rh, Fh])
+        if d.hd and h >= 6 and sum(mur) < 560:        # agrandi : assises de pierre ou planches
+            for u in (.3, .55, .8):
+                for P0, P1, f in ((L, F, .86), (F, R, .64)):
+                    d.ligne(teinte(mur, f), (P0[0], P0[1] - h * u), (P1[0], P1[1] - h * u), .5)
         ct = couleur_toit or mur
-        zt = z0 + h
+        zt = z0 + h / self.kz            # haut du mur (les murs montent de h pixels, z est multiplié par kz)
         if toit is None:
-            _pg(self.s, haut or teinte(mur, 1.12), [Bh, Rh, Fh, Lh])
+            _pg(d, haut or teinte(mur, 1.12), [Bh, Rh, Fh, Lh])
         elif toit == "pignon":
             e = .05
             l2, f2, r2, b2 = p(ox - a - e, oy + b + e, zt), p(ox + a + e, oy + b + e, zt), \
                 p(ox + a + e, oy - b - e, zt), p(ox - a - e, oy - b - e, zt)
             rb, rf = p(ox - a - e, oy, zt + toit_h), p(ox + a + e, oy, zt + toit_h)
-            _pg(self.s, teinte(mur, .74), [Fh, Rh, p(ox + a, oy, zt + toit_h)])
-            _pg(self.s, teinte(ct, .78), [b2, r2, rf, rb])
-            _pg(self.s, teinte(ct, 1.04), [l2, f2, rf, rb])
-            pygame.draw.line(self.s, teinte(ct, 1.25), rb, rf, 1)
+            _pg(d, teinte(mur, .74), [Fh, Rh, p(ox + a, oy, zt + toit_h)])
+            _pg(d, teinte(ct, .78), [b2, r2, rf, rb])
+            _pg(d, teinte(ct, 1.04), [l2, f2, rf, rb])
+            if d.hd:                                    # agrandi : rangées de tuiles
+                for u in (.2, .4, .6, .8):
+                    for A, B, C, D, f in ((l2, f2, rb, rf, .9), (b2, r2, rb, rf, .68)):
+                        d.ligne(teinte(ct, f), (A[0] + (C[0] - A[0]) * u, A[1] + (C[1] - A[1]) * u),
+                                (B[0] + (D[0] - B[0]) * u, B[1] + (D[1] - B[1]) * u), .5)
+            d.ligne(teinte(ct, 1.25), rb, rf, 1)
         elif toit == "pyramide":
             e = .05
             l2, f2, r2 = p(ox - a - e, oy + b + e, zt), p(ox + a + e, oy + b + e, zt), p(ox + a + e, oy - b - e, zt)
             sommet = p(ox, oy, zt + toit_h)
-            _pg(self.s, teinte(ct, 1.05), [l2, f2, sommet])
-            _pg(self.s, teinte(ct, .78), [f2, r2, sommet])
+            _pg(d, teinte(ct, 1.05), [l2, f2, sommet])
+            _pg(d, teinte(ct, .78), [f2, r2, sommet])
+            if d.hd:                                    # agrandi : chaume ou tuiles en rangées
+                for u in (.25, .5, .75):
+                    for A, B, f in ((l2, f2, .9), (f2, r2, .68)):
+                        d.ligne(teinte(ct, f), (A[0] + (sommet[0] - A[0]) * u, A[1] + (sommet[1] - A[1]) * u),
+                                (B[0] + (sommet[0] - B[0]) * u, B[1] + (sommet[1] - B[1]) * u), .5)
         elif toit == "creneaux":
-            _pg(self.s, haut or teinte(mur, 1.12), [Bh, Rh, Fh, Lh])
+            _pg(d, haut or teinte(mur, 1.12), [Bh, Rh, Fh, Lh])
             n = max(2, int(round(a * 2 / .1)))
             for k in range(n + 1):
                 if k % 2 == 0:
@@ -155,24 +235,34 @@ class Croquis:
 
     def fenetre(self, P0, P1, u0, u1, z0, z1, col=(52, 42, 40)):
         q = lambda u, z: (P0[0] + (P1[0] - P0[0]) * u, P0[1] + (P1[1] - P0[1]) * u - z)
-        pygame.draw.polygon(self.s, col, [q(u0, z0), q(u1, z0), q(u1, z1), q(u0, z1)])
+        d = self.d
+        d.poly(col, [q(u0, z0), q(u1, z0), q(u1, z1), q(u0, z1)])
+        if d.hd:                                        # agrandi : encadrement, croisillon ou planches
+            cadre = (206, 192, 168) if z0 > 0 else teinte(col, 1.35)
+            d.poly(cadre, [q(u0, z0), q(u1, z0), q(u1, z1), q(u0, z1)], .5)
+            um, zm = (u0 + u1) / 2, (z0 + z1) / 2
+            d.ligne(cadre, q(um, z0), q(um, z1), .5)
+            if z0 > 0:
+                d.ligne(cadre, q(u0, zm), q(u1, zm), .5)
+                d.ligne((255, 236, 170), q(u0 + (u1 - u0) * .2, z1 - (z1 - z0) * .25), q(u0 + (u1 - u0) * .2, z1 - (z1 - z0) * .3), .5)
 
     def drapeau(self, x, y, haut, camp, taille=1.0):
         coul = CAMPS[camp][1]
-        pygame.draw.line(self.s, (78, 58, 40), (x, y), (x, y - haut), 1)
+        d = self.d
+        d.ligne((78, 58, 40), (x, y), (x, y - haut), 1)
         w, hh = 9 * taille, 6 * taille
         pts = [(x + 1, y - haut), (x + 1 + w, y - haut + hh * .35), (x + 1 + w * .9, y - haut + hh * .8), (x + 1, y - haut + hh)]
-        pygame.draw.polygon(self.s, coul, pts)
-        pygame.draw.polygon(self.s, CAMPS[camp][2], pts, 1)
+        d.poly(coul, pts)
+        d.poly(CAMPS[camp][2], pts, 1)
 
 
 ECHELLE_SPRITE = [(1, 1), (1, 1), (1.8, 1.35), (1.85, 1.45), (2.75, 1.7)]   # (sol, hauteur) par type
 
 
-def sprite_habitation(niveau, camp):
-    """Sprite d'une demeure ; l'ancre (52·k, 82·k) est le centre de son emprise au sol."""
+def sprite_habitation(niveau, camp, e=1.0):
+    """Sprite d'une demeure ; l'ancre (52·k·e, 82·k·e) est le centre de son emprise au sol."""
     k, kz = ECHELLE_SPRITE[niveau]
-    c = Croquis((int(104 * k), int(104 * k)), (int(52 * k), int(82 * k)), k, kz)
+    c = Croquis((int(104 * k), int(104 * k)), (int(52 * k), int(82 * k)), k, kz, e)
     toit = CAMPS[camp][3]
     platre, bois, pierre = (234, 224, 204), (146, 100, 60), (170, 166, 158)
     if niveau == 0:                                     # tente
@@ -180,12 +270,17 @@ def sprite_habitation(niveau, camp):
         L, F, R = c.p(-.24, .24), c.p(.24, .24), c.p(.24, -.24)
         sommet = c.p(0, 0, 15)
         toile = (232, 216, 178)
-        _pg(c.s, toile, [L, F, sommet])
-        _pg(c.s, teinte(toile, .78), [F, R, sommet])
+        _pg(c.d, toile, [L, F, sommet])
+        _pg(c.d, teinte(toile, .78), [F, R, sommet])
+        if c.d.hd:                                      # agrandi : coutures de la toile
+            for u in (.33, .66):
+                for A, B in ((L, F), (F, R)):
+                    P = (A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u)
+                    c.d.ligne(teinte(toile, .82), P, sommet, .5)
         m = ((L[0] + F[0]) / 2, (L[1] + F[1]) / 2)
-        pygame.draw.polygon(c.s, (70, 50, 40), [(m[0] - 2, m[1]), (m[0] + 3, m[1] + 1), (sommet[0] + .5, sommet[1] + 7)])
-        pygame.draw.line(c.s, CAMPS[camp][1], ((L[0] + sommet[0]) / 2, (L[1] + sommet[1]) / 2),
-                         ((F[0] + sommet[0]) / 2, (F[1] + sommet[1]) / 2), 2)
+        c.d.poly((70, 50, 40), [(m[0] - 2, m[1]), (m[0] + 3, m[1] + 1), (sommet[0] + .5, sommet[1] + 7)])
+        c.d.ligne(CAMPS[camp][1], ((L[0] + sommet[0]) / 2, (L[1] + sommet[1]) / 2),
+                  ((F[0] + sommet[0]) / 2, (F[1] + sommet[1]) / 2), 2)
         c.drapeau(sommet[0], sommet[1], 6, camp, .7)
     elif niveau == 1:                                   # hutte
         c.ombre(.24, .24)
@@ -243,12 +338,17 @@ def rang_force(force):
     return 4
 
 
-def dessiner_perso(s, rang, camp, pas, rebond, attaque):
-    """Un personnage sur une surface 20×32, pieds en (10, 28). attaque : None, 0 (arme levée) ou 1 (frappe)."""
+def dessiner_perso(d, rang, camp, pas, rebond, attaque):
+    """Un personnage sur une surface 20×32 (× d.e), pieds en (10, 28). attaque : None, 0 (arme levée) ou 1 (frappe).
+    d : le Pinceau de la surface."""
     coul, sombre = CAMPS[camp][1], CAMPS[camp][2]
     peau, peau_s = (240, 206, 170), (214, 176, 140)
-    ligne, rect, cercle, poly = pygame.draw.line, pygame.draw.rect, pygame.draw.circle, pygame.draw.polygon
-    pygame.draw.ellipse(s, (0, 0, 0, 70), (4, 25, 12, 5))
+    s = None
+    ligne = lambda _s, c, a, b, w=1: d.ligne(c, a, b, w)
+    rect = lambda _s, c, r, w=0, **k: d.rect(c, r, w, **k)
+    cercle = lambda _s, c, p, r, w=0: d.cercle(c, p, r, w)
+    poly = lambda _s, c, pts, w=0: d.poly(c, pts, w)
+    d.ellipse((0, 0, 0, 70), (4, 25, 12, 5))
     taille = (0, 1, 1, 2, 3)[rang]                 # les puissants sont un peu plus grands
     y0 = 28 - rebond
     yh = y0 - 6 - taille                           # hanches
@@ -269,9 +369,9 @@ def dessiner_perso(s, rang, camp, pas, rebond, attaque):
     if rang == 0:                                  # haillons rapiécés, dos voûté
         poly(s, (118, 104, 86), [(cx - 3, yt + 1), (cx + 3, yt), (cx + 4, yh + 1), (cx - 1, yh + 2), (cx - 3, yh)])
         rect(s, (96, 84, 70), (cx + 1, yt + 2, 2, 3))
-        s.set_at((cx - 2, yh), coul)                # un reste de tissu aux couleurs du camp
-        s.set_at((cx - 1, yh), coul)
-        s.set_at((cx - 2, yh - 1), coul)
+        d.point(coul, (cx - 2, yh))                # un reste de tissu aux couleurs du camp
+        d.point(coul, (cx - 1, yh))
+        d.point(coul, (cx - 2, yh - 1))
     elif rang == 3:                                # cotte de mailles + tabard aux couleurs du camp
         rect(s, (168, 172, 182), (cx - 4, yt, 8, yh - yt + 1), border_radius=2)
         rect(s, coul, (cx - 2, yt + 1, 4, yh - yt + 1))
@@ -291,24 +391,24 @@ def dessiner_perso(s, rang, camp, pas, rebond, attaque):
     ty = yt - 3
     tx = cx + (1 if rang == 0 else 0)
     cercle(s, peau, (tx, ty), 3)
-    s.set_at((tx + 1, ty), (60, 40, 30))
+    d.point((60, 40, 30), (tx + 1, ty))
     if rang == 0:                                  # tignasse et barbe de plusieurs jours
-        pygame.draw.arc(s, (70, 60, 52), (tx - 3, ty - 4, 7, 6), 0.0, 3.3, 2)
+        d.arc((70, 60, 52), (tx - 3, ty - 4, 7, 6), 0.0, 3.3, 2)
         ligne(s, (120, 100, 84), (tx - 1, ty + 2), (tx + 2, ty + 2), 1)
     elif rang == 1:                                # chapeau de paille
-        pygame.draw.ellipse(s, (226, 196, 110), (tx - 5, ty - 3, 10, 3))
+        d.ellipse((226, 196, 110), (tx - 5, ty - 3, 10, 3))
         rect(s, (206, 172, 90), (tx - 2, ty - 5, 5, 3), border_radius=1)
     elif rang == 2:                                # bonnet de cuir
-        pygame.draw.arc(s, (120, 80, 46), (tx - 3, ty - 4, 7, 6), 0.0, 3.2, 3)
+        d.arc((120, 80, 46), (tx - 3, ty - 4, 7, 6), 0.0, 3.2, 3)
     elif rang == 3:                                # heaume
         rect(s, (178, 182, 192), (tx - 3, ty - 4, 7, 7), border_radius=2)
         ligne(s, (60, 60, 70), (tx - 1, ty), (tx + 3, ty), 1)
         ligne(s, coul, (tx, ty - 5), (tx, ty - 7), 2)          # plumet
     else:                                          # couronne
-        pygame.draw.arc(s, (226, 190, 120), (tx - 3, ty - 4, 7, 6), 0.3, 2.8, 1)
+        d.arc((226, 190, 120), (tx - 3, ty - 4, 7, 6), 0.3, 2.8, 1)
         poly(s, (246, 204, 60), [(tx - 3, ty - 3), (tx - 3, ty - 6), (tx - 1, ty - 4), (tx, ty - 7),
                                  (tx + 1, ty - 4), (tx + 3, ty - 6), (tx + 3, ty - 3)])
-        s.set_at((tx, ty - 4), (220, 40, 60))
+        d.point((220, 40, 60), (tx, ty - 4))
     # ---- bras et objet porté
     epaule = (cx + 3, yt + 1)
     if attaque is None:
@@ -329,8 +429,8 @@ def dessiner_perso(s, rang, camp, pas, rebond, attaque):
         bout = (main[0] + (3 if attaque == 1 else 0), main[1] - (9 if attaque is None else 7))
         ligne(s, (130, 96, 56), (main[0], main[1] + 3), bout, 1)
         ligne(s, (150, 150, 150), (bout[0] - 1, bout[1]), (bout[0] + 1, bout[1]), 1)
-        s.set_at((bout[0] - 1, bout[1] - 1), (150, 150, 150))
-        s.set_at((bout[0] + 1, bout[1] - 1), (150, 150, 150))
+        d.point((150, 150, 150), (bout[0] - 1, bout[1] - 1))
+        d.point((150, 150, 150), (bout[0] + 1, bout[1] - 1))
     elif rang == 2:                                # lance
         bout = (main[0] + (6 if attaque == 1 else 1), main[1] - (11 if attaque != 1 else 3))
         ligne(s, (120, 86, 50), (main[0] - (2 if attaque == 1 else 0), main[1] + 4), bout, 1)
@@ -345,58 +445,77 @@ def dessiner_perso(s, rang, camp, pas, rebond, attaque):
         ligne(s, (226, 230, 240), main, pointe, 1)
         ligne(s, (236, 192, 70), (main[0] - 1, main[1]), (main[0] + 1, main[1]), 1)
         if rang == 3:
-            pygame.draw.ellipse(s, coul, (cx - 7, yt + 1, 6, 8))
-            pygame.draw.ellipse(s, (236, 236, 240), (cx - 7, yt + 1, 6, 8), 1)
+            d.ellipse(coul, (cx - 7, yt + 1, 6, 8))
+            d.ellipse((236, 236, 240), (cx - 7, yt + 1, 6, 8), 1)
             ligne(s, (236, 236, 240), (cx - 4, yt + 2), (cx - 4, yt + 7), 1)
 
 
-def sprites_fidele(camp):
-    """Pour chaque rang : 4 images de marche + 2 de combat (arme levée, frappe), ancre en (10, 28)."""
+def sprites_fidele(camp, e=1.0):
+    """Pour chaque rang : 4 images de marche + 2 de combat (arme levée, frappe), ancre en (10·e, 28·e)."""
     tous = []
     for rang in range(5):
         images = []
         for k in range(6):
-            s = pygame.Surface((20, 32), pygame.SRCALPHA)
+            s = pygame.Surface((math.ceil(20 * e), math.ceil(32 * e)), pygame.SRCALPHA)
+            d = Pinceau(s, e)
             if k < 4:
-                dessiner_perso(s, rang, camp, (0, 1, 0, -1)[k], 1 if k % 2 else 0, None)
+                dessiner_perso(d, rang, camp, (0, 1, 0, -1)[k], 1 if k % 2 else 0, None)
             else:
-                dessiner_perso(s, rang, camp, 1 - (k - 4) * 2, 0, k - 4)
+                dessiner_perso(d, rang, camp, 1 - (k - 4) * 2, 0, k - 4)
             images.append(s)
         tous.append(images)
     return tous
 
 
-def sprites_arbres():
+def sprites_arbres(e=1.0):
+    def surface(w, h):
+        s = pygame.Surface((math.ceil(w * e), math.ceil(h * e)), pygame.SRCALPHA)
+        return s, Pinceau(s, e)
     arbres = []
     for k in range(3):                                  # conifères
-        s = pygame.Surface((24, 34), pygame.SRCALPHA)
-        pygame.draw.ellipse(s, (0, 0, 0, 60), (8, 27, 14, 5))
-        pygame.draw.rect(s, (96, 66, 40), (11, 25, 3, 5))
+        s, d = surface(24, 34)
+        d.ellipse((0, 0, 0, 60), (8, 27, 14, 5))
+        d.rect((96, 66, 40), (11, 25, 3, 5))
         vert = ((44, 104, 52), (38, 96, 58), (52, 112, 46))[k]
         for n, (w, y) in enumerate(((10, 26), (8, 20), (6, 14))):
             pts = [(12 - w, y), (12 + w, y), (12, y - 10 + n)]
-            pygame.draw.polygon(s, vert, pts)
-            pygame.draw.polygon(s, teinte(vert, .7), [(12, y), (12 + w, y), (12, y - 10 + n)])
-            pygame.draw.line(s, teinte(vert, 1.35), (12 - w + 2, y - 1), (12, y - 9 + n), 1)
+            d.poly(vert, pts)
+            d.poly(teinte(vert, .7), [(12, y), (12 + w, y), (12, y - 10 + n)])
+            d.ligne(teinte(vert, 1.35), (12 - w + 2, y - 1), (12, y - 9 + n), 1)
+            if d.hd:                                    # agrandi : aiguilles
+                for u in range(1, 5):
+                    x = 12 - w + w * 2 * u / 5
+                    d.ligne(teinte(vert, .8 if x > 12 else 1.15), (x, y - .5), (x + (12 - x) * .25, y - 3.5 + n * .3), .5)
         arbres.append(s)
     for k in range(3):                                  # feuillus
-        s = pygame.Surface((24, 30), pygame.SRCALPHA)
-        pygame.draw.ellipse(s, (0, 0, 0, 60), (7, 23, 15, 5))
-        pygame.draw.rect(s, (104, 72, 44), (11, 18, 3, 8))
+        s, d = surface(24, 30)
+        d.ellipse((0, 0, 0, 60), (7, 23, 15, 5))
+        d.rect((104, 72, 44), (11, 18, 3, 8))
         vert = ((86, 150, 60), (74, 138, 56), (98, 156, 58))[k]
         for (cx, cy, r, f) in ((9, 15, 6, .85), (15, 14, 6, .75), (12, 9, 7, 1.0), (10, 11, 4, 1.15)):
-            pygame.draw.circle(s, teinte(vert, f), (cx, cy), r)
-        pygame.draw.circle(s, teinte(vert, 1.3), (10, 7), 2)
+            d.cercle(teinte(vert, f), (cx, cy), r)
+        d.cercle(teinte(vert, 1.3), (10, 7), 2)
+        if d.hd:                                        # agrandi : feuillage en touffes
+            g = random.Random(k)
+            for _ in range(22):
+                a, r = g.uniform(0, 6.28), g.uniform(0, 6.5)
+                x, y = 12 + math.cos(a) * r, 12 + math.sin(a) * r * .8
+                d.cercle(teinte(vert, .75 + (12 - y) * .05 + (12 - x) * .02), (x, y), g.uniform(.7, 1.4))
         arbres.append(s)
     rochers = []
     for k in range(2):
-        s = pygame.Surface((20, 14), pygame.SRCALPHA)
-        pygame.draw.ellipse(s, (0, 0, 0, 60), (4, 9, 14, 4))
+        s, d = surface(20, 14)
+        d.ellipse((0, 0, 0, 60), (4, 9, 14, 4))
         gris = ((128, 124, 118), (112, 108, 104))[k]
         pts = [(3, 11), (5, 5), (10, 2), (15, 4), (17, 10), (12, 12)]
-        pygame.draw.polygon(s, gris, pts)
-        pygame.draw.polygon(s, teinte(gris, 1.3), [(5, 5), (10, 2), (11, 7), (6, 9)])
-        pygame.draw.polygon(s, teinte(gris, .7), pts, 1)
+        d.poly(gris, pts)
+        d.poly(teinte(gris, 1.3), [(5, 5), (10, 2), (11, 7), (6, 9)])
+        if d.hd:                                        # agrandi : arêtes et lichen
+            d.ligne(teinte(gris, .8), (11, 7), (12, 12), .5)
+            d.ligne(teinte(gris, .8), (11, 7), (15, 4), .5)
+            for (x, y) in ((13, 9), (7, 10), (14.5, 7)):
+                d.cercle((120, 140, 90), (x, y), .6)
+        d.poly(teinte(gris, .7), pts, 1)
         rochers.append(s)
     return arbres, rochers
 
@@ -422,23 +541,22 @@ class Particule:
         self.col, self.r, self.g = col, r, g
 
 
-def sprite_ombre(w, h, alpha=70):
+def sprite_ombre(w, h, alpha=70, e=1.0):
     """Ombre douce posée au sol (ellipses concentriques)."""
-    s = pygame.Surface((w, h), pygame.SRCALPHA)
+    s = pygame.Surface((math.ceil(w * e), math.ceil(h * e)), pygame.SRCALPHA)
     for k in range(5, 0, -1):
         u = k / 5
-        pygame.draw.ellipse(s, (0, 0, 0, int(alpha / 5)), ((1 - u) * w / 2, (1 - u) * h / 2, u * w, u * h))
+        pygame.draw.ellipse(s, (0, 0, 0, int(alpha / 5)), ((1 - u) * w * e / 2, (1 - u) * h * e / 2, u * w * e, u * h * e))
     return s
 
 
 NIVEAUX_DETAIL = {"faible": 0, "moyen": 1, "eleve": 2}
+TUILE = 128                     # côté (en pixels du monde) d'une tuile du terrain redessiné au zoom
 
 
 class Rendu:
     def __init__(self, details="faible"):
         self.niveau = NIVEAUX_DETAIL.get(details, 0)   # 0 faible (le plus rapide), 1 moyen, 2 élevé
-        self.ombres = {"fidele": convertir(sprite_ombre(16, 6, 80)), "arbre": convertir(sprite_ombre(26, 9, 75)),
-                       1: convertir(sprite_ombre(34, 13)), 2: convertir(sprite_ombre(58, 21)), 3: convertir(sprite_ombre(84, 30))}
         self.t_prec = None
         self.oiseaux = []
         self.voile = None
@@ -454,20 +572,40 @@ class Rendu:
         self.particules = []
         self.secousse = 0.0
         self.anneaux = []               # (x, y, rayon max, vie, durée, couleur)
-        self.cache_hab = {}
-        self.fideles_img = [[[convertir(i) for i in rang] for rang in sprites_fidele(c)] for c in range(len(CAMPS))]
-        self.fideles_miroir = [[[pygame.transform.flip(i, True, False) for i in rang[4:]] for rang in camp]
-                               for camp in self.fideles_img]
-        arbres, rochers = sprites_arbres()
-        self.img_arbres = [convertir(i) for i in arbres]
-        self.img_rochers = [convertir(i) for i in rochers]
+        self.jeux = {}                  # échelle -> sprites dessinés à cette échelle (voir jeu())
+        self.tuiles = {}                # zoom : terrain redessiné à la résolution de l'écran, par tuiles
+        self.hd_e = None                # échelle des tuiles gardées
+        self.hd_vu, self.t_zoom = None, 0.0
         rng = random.Random(7)
         self.nuages = [[rng.uniform(0, SURF_W), rng.uniform(0, SURF_H), convertir(sprite_nuage(rng)), rng.uniform(6, 12)]
                        for _ in range(4)]
         self.segments_territoire = []
         self.t_territoire = 0.0
-        self.chiffres = {}
         self.grille = True
+        self.jeu(1.0)
+
+    def jeu(self, e):
+        """Sprites dessinés à l'échelle e (arrondie à 2^(1/8) près) : au zoom, maisons, fidèles et arbres sont
+        redessinés en grand, pas agrandis. Les 4 dernières échelles sont gardées."""
+        q = 1.0 if e < 1.02 else 2 ** (round(math.log2(e) * 8) / 8)
+        j = self.jeux.get(q)
+        if j is None:
+            fideles = [[[convertir(i) for i in rang] for rang in sprites_fidele(c, q)] for c in range(len(CAMPS))]
+            arbres, rochers = sprites_arbres(q)
+            j = {"e": q, "fideles": fideles,
+                 "miroir": [[[pygame.transform.flip(i, True, False) for i in rang[4:]] for rang in camp] for camp in fideles],
+                 "a": [convertir(i) for i in arbres], "r": [convertir(i) for i in rochers],
+                 "ombres": {"fidele": convertir(sprite_ombre(16, 6, 80, q)), "arbre": convertir(sprite_ombre(26, 9, 75, q)),
+                            1: convertir(sprite_ombre(34, 13, e=q)), 2: convertir(sprite_ombre(58, 21, e=q)),
+                            3: convertir(sprite_ombre(84, 30, e=q))},
+                 "hab": {}, "chiffres": {},
+                 "nuages": [n[2] if q == 1 else pygame.transform.smoothscale(
+                     n[2], (round(n[2].get_width() * q), round(n[2].get_height() * q))) for n in self.nuages]}
+            if len(self.jeux) >= 4:
+                for k in [k for k in self.jeux if k != 1.0][:1]:
+                    del self.jeux[k]
+            self.jeux[q] = j
+        return j
 
     def regler_details(self, details):
         self.niveau = NIVEAUX_DETAIL.get(details, 0)
@@ -530,46 +668,70 @@ class Rendu:
                 n += 2
         return 1 + clamp((moy - tot / n) * .05, -.12, .07)
 
-    def details_case(self, surf, monde, i, j, c, col):
-        """Moyen et élevé : grains, touffes, fleurs, fissures ou éclats de neige, selon le terrain."""
+    def details_case(self, d, monde, i, j, c, col):
+        """Moyen et élevé : grains, touffes, fleurs, fissures ou éclats de neige, selon le terrain.
+        Au zoom (d.hd), beaucoup plus de détails fins : brins d'herbe, fleurs, cailloux, grains de sable."""
         moy = sum(c) / 4
         el = self.niveau >= 2
+        brut = d.e == 1
 
         def point(u, v):
             h = c[0] * (1 - u) * (1 - v) + c[1] * u * (1 - v) + c[2] * u * v + c[3] * (1 - u) * v
             x, y = iso(i + u, j + v, h)
-            return int(x), int(y)
+            return (int(x), int(y)) if brut else (x, y)
         r = lambda k: hachage(i, j, 100 + k)
+        hd = d.hd
+        plus = int(round((d.e - 1) * (6 if el else 3))) if hd else 0     # détails en plus selon le zoom
         if min(c) == 0 or moy < 1.05:                      # sable
             for k in range(4 if el else 3):
                 x, y = point(.15 + r(k) * .7, .15 + r(k + 9) * .7)
-                surf.set_at((x, y), teinte(col, .86 if r(k + 20) < .5 else 1.1))
+                d.point(teinte(col, .86 if r(k + 20) < .5 else 1.1), (x, y))
+            for k in range(plus * 2):
+                x, y = point(.08 + r(k + 200) * .84, .08 + r(k + 260) * .84)
+                d.cercle(teinte(col, .84 if r(k + 320) < .5 else 1.08), (x, y), .35)
         elif moy < 5.0:                                    # herbe
             for k in range(5 if el else 3):
                 x, y = point(.15 + r(k) * .7, .15 + r(k + 9) * .7)
-                pygame.draw.rect(surf, teinte(col, .84 if r(k + 20) < .6 else 1.1), (x, y, 2, 1))
+                d.rect(teinte(col, .84 if r(k + 20) < .6 else 1.1), (x, y, 2, 1))
             if el:
                 for k in range(2):
                     x, y = point(.2 + r(k + 30) * .6, .2 + r(k + 40) * .6)
                     herbe = teinte(col, .78)
-                    pygame.draw.line(surf, herbe, (x, y), (x - 1, y - 3))
-                    pygame.draw.line(surf, herbe, (x + 1, y), (x + 2, y - 3))
+                    d.ligne(herbe, (x, y), (x - 1, y - 3))
+                    d.ligne(herbe, (x + 1, y), (x + 2, y - 3))
                 if r(50) < .09:
                     x, y = point(.3 + r(51) * .4, .3 + r(52) * .4)
                     fl = ((250, 244, 230), (252, 220, 90), (230, 110, 120), (170, 150, 240))[int(r(53) * 3.99)]
-                    surf.set_at((x, y - 1), fl)
-                    surf.set_at((x + 1, y), fl)
-                    surf.set_at((x, y), teinte(fl, .8))
+                    d.point(fl, (x, y - 1))
+                    d.point(fl, (x + 1, y))
+                    d.point(teinte(fl, .8), (x, y))
+            for k in range(plus * 2):                      # brins d'herbe fins
+                x, y = point(.06 + r(k + 200) * .88, .06 + r(k + 260) * .88)
+                g = r(k + 320)
+                brin = teinte(col, .72 + g * .2) if g < .6 else teinte(col, 1.12 + g * .1)
+                d.ligne(brin, (x, y), (x - .6 + r(k + 380) * 1.2, y - 1.4 - r(k + 440) * 1.6), .4)
+            if hd and el and r(60) < .3:                   # fleurs des champs
+                x, y = point(.2 + r(61) * .6, .2 + r(62) * .6)
+                fl = ((250, 244, 230), (252, 220, 90), (230, 110, 120), (170, 150, 240))[int(r(63) * 3.99)]
+                for a in range(5):
+                    d.cercle(fl, (x + math.cos(a * 1.26) * .55, y + math.sin(a * 1.26) * .3), .32)
+                d.cercle((250, 210, 80), (x, y), .25)
         elif moy < 6.9:                                    # roche : fissures
             for k in range(2):
                 x, y = point(.2 + r(k) * .6, .2 + r(k + 9) * .6)
-                pygame.draw.line(surf, teinte(col, .78), (x, y), (x + 3 - int(r(k + 60) * 6), y + 1 + int(r(k + 70) * 2)))
+                d.ligne(teinte(col, .78), (x, y), (x + 3 - int(r(k + 60) * 6), y + 1 + int(r(k + 70) * 2)))
+            for k in range(plus):                          # cailloux
+                x, y = point(.1 + r(k + 200) * .8, .1 + r(k + 260) * .8)
+                d.ellipse(teinte(col, .82 if r(k + 320) < .5 else 1.12), (x - .6, y - .3, 1.2, .7))
         else:                                              # neige : éclats
             for k in range(3 if el else 2):
                 x, y = point(.15 + r(k) * .7, .15 + r(k + 9) * .7)
-                surf.set_at((x, y), (255, 255, 255) if r(k + 20) < .5 else (200, 214, 236))
+                d.point((255, 255, 255) if r(k + 20) < .5 else (200, 214, 236), (x, y))
+            for k in range(plus):
+                x, y = point(.1 + r(k + 200) * .8, .1 + r(k + 260) * .8)
+                d.cercle((255, 255, 255) if r(k + 320) < .5 else (206, 220, 240), (x, y), .3)
 
-    def ecume(self, surf, monde, i, j, col):
+    def ecume(self, d, monde, i, j, col):
         """Moyen et élevé : une bande d'écume le long des rivages."""
         clair = melange(col, (236, 244, 250), .45 if self.niveau >= 2 else .32)
         for (a, b), (p, q) in (((i - 1, j), ((i, j), (i, j + 1))), ((i + 1, j), ((i + 1, j), (i + 1, j + 1))),
@@ -580,7 +742,7 @@ class Rendu:
             k = .22
             pts = [iso(*p, 0), iso(*q, 0), iso(q[0] + (ci - q[0]) * k, q[1] + (cj - q[1]) * k, 0),
                    iso(p[0] + (ci - p[0]) * k, p[1] + (cj - p[1]) * k, 0)]
-            pygame.draw.polygon(surf, clair, pts)
+            d.poly(clair, pts)
 
     def bbox_case(self, i, j):
         x0, _ = iso(i, j + 1, 0)
@@ -617,6 +779,13 @@ class Rendu:
             ordre = ((i, s - i) for s in range(2 * N - 1) for i in range(max(0, s - N + 1), min(N, s + 1)))
         else:
             ordre = self.cases_dans(zone)
+        self.peindre_cases(Pinceau(surf), monde, ordre, prof, masque)
+        surf.set_clip(None)
+        masque.set_clip(None)
+        return prof
+
+    def peindre_cases(self, d, monde, ordre, prof, masque=None):
+        """Dessine les cases (dans l'ordre donné) avec le pinceau d ; masque : terre/eau, seulement à l'échelle 1."""
         for i, j in ordre:
             if True:
                 c = monde.coins(i, j)
@@ -629,43 +798,43 @@ class Rendu:
                     lb = moy_l + (eclairage_pente(c[2] - c[3], c[3] - c[0]) - moy_l) * .35
                     ca, _ = self.couleur_case(monde, i, j, prof, la)
                     cb, _ = self.couleur_case(monde, i, j, prof, lb)
-                    pygame.draw.polygon(surf, ca, (pts[0], pts[1], pts[2]))
-                    pygame.draw.polygon(surf, cb, (pts[0], pts[2], pts[3]))
+                    d.poly(ca, (pts[0], pts[1], pts[2]))
+                    d.poly(cb, (pts[0], pts[2], pts[3]))
                     col = melange(ca, cb, .5)
                 else:
-                    pygame.draw.polygon(surf, col, pts)
+                    d.poly(col, pts)
                 if self.niveau:
                     if eau and prof[i][j] == 1:
-                        self.ecume(surf, monde, i, j, col)
+                        self.ecume(d, monde, i, j, col)
                     elif not eau and (i, j) not in monde.marais:
-                        self.details_case(surf, monde, i, j, c, col)
+                        self.details_case(d, monde, i, j, c, col)
+                elif d.hd and not eau and (i, j) not in monde.marais:
+                    self.details_case(d, monde, i, j, c, col)
                 if not eau:
                     if (i, j) in monde.marais:
-                        self.dessiner_marais(surf, i, j, c[0])
+                        self.dessiner_marais(d, i, j, c[0])
                     if self.grille:
-                        pygame.draw.polygon(surf, teinte(col, .93), pts, 1)
-                    pygame.draw.polygon(masque, (0, 0, 0), pts)
-                else:
+                        d.poly(teinte(col, .93), pts, .6)
+                    if masque is not None:
+                        pygame.draw.polygon(masque, (0, 0, 0), pts)
+                elif masque is not None:
                     pygame.draw.polygon(masque, (255, 255, 255), pts)
-        surf.set_clip(None)
-        masque.set_clip(None)
-        return prof
 
-    def dessiner_marais(self, surf, i, j, h):
+    def dessiner_marais(self, d, i, j, h):
         """Flaques d'eau croupie et roseaux sur une case de marécage."""
         for k in range(3):
             u, v = .2 + hachage(i, j, 40 + k) * .6, .2 + hachage(i, j, 50 + k) * .6
             x, y = iso(i + u, j + v, h)
             w = 6 + int(hachage(i, j, 60 + k) * 6)
-            pygame.draw.ellipse(surf, (58, 88, 84), (x - w / 2, y - 2, w, 4))
-            pygame.draw.ellipse(surf, (90, 124, 112), (x - w / 2 + 1, y - 2, w - 3, 2))
+            d.ellipse((58, 88, 84), (x - w / 2, y - 2, w, 4))
+            d.ellipse((90, 124, 112), (x - w / 2 + 1, y - 2, w - 3, 2))
         for k in range(4):
             u, v = .15 + hachage(i, j, 70 + k) * .7, .15 + hachage(i, j, 80 + k) * .7
             x, y = iso(i + u, j + v, h)
             haut = 4 + int(hachage(i, j, 90 + k) * 4)
-            pygame.draw.line(surf, (96, 112, 52), (x, y), (x - 1, y - haut), 1)
-            pygame.draw.line(surf, (110, 126, 60), (x + 2, y), (x + 3, y - haut + 1), 1)
-            pygame.draw.rect(surf, (96, 66, 40), (x - 2, y - haut - 2, 2, 3))
+            d.ligne((96, 112, 52), (x, y), (x - 1, y - haut), 1)
+            d.ligne((110, 126, 60), (x + 2, y), (x + 3, y - haut + 1), 1)
+            d.rect((96, 66, 40), (x - 2, y - haut - 2, 2, 3))
 
     def placer_reflets(self, prof, zone=None, rng=None):
         rng = rng or random.Random(11)
@@ -705,12 +874,12 @@ class Rendu:
             if 1 <= moy < 5.3:
                 if h1 < (.1 if plat else .24):
                     conif = moy > 3.4 or h2 < .25
-                    img = self.img_arbres[(0 if conif else 3) + int(h2 * 2.99)]
+                    img = ("a", (0 if conif else 3) + int(h2 * 2.99))
                     u, v = .3 + hachage(i, j, 3) * .4, .3 + hachage(i, j, 4) * .4
                     self.arbres[(i, j)] = (img, i + u, j + v)
             elif 5.3 <= moy < 6.9 and h1 < .16:
                 u, v = .3 + hachage(i, j, 3) * .4, .3 + hachage(i, j, 4) * .4
-                self.arbres[(i, j)] = (self.img_rochers[int(h2 * 1.99)], i + u, j + v)
+                self.arbres[(i, j)] = (("r", int(h2 * 1.99)), i + u, j + v)
 
     def maj_terrain(self, monde):
         if self.version == monde.version and self.terrain is not None:
@@ -725,6 +894,7 @@ class Rendu:
             self.reflets = self.placer_reflets(prof)
             self.arbres = {}
             self.placer_arbres(monde, [(i, j) for i in range(N) for j in range(N)])
+            self.tuiles = {}
         elif sales:
             cases = set()
             for (a, b) in sales:
@@ -743,9 +913,72 @@ class Rendu:
                 prof = self.dessiner_cases(monde, zone, cote)
                 self.reflets = [r for r in self.reflets if not zone.collidepoint(r[0], r[1])]
                 self.reflets += self.placer_reflets(prof, zone, random.Random(monde.version))
+                for (tx, ty), surf in self.tuiles.items():          # tuiles du zoom touchées : repeintes
+                    if zone.colliderect((tx * TUILE, ty * TUILE, TUILE + 2, TUILE + 2)):
+                        self.peindre_tuile(monde, surf, self.hd_e, tx, ty, zone)
             proches = {(a + di, b + dj) for (a, b) in sales for di in (-1, 0) for dj in (-1, 0)}
             self.placer_arbres(monde, proches)
         self.mini_sale = True
+
+    # ------------------------------------------------------------ terrain au zoom
+    def peindre_tuile(self, monde, surf, e, tx, ty, zone=None):
+        """Dessine (ou redessine, dans `zone`) la tuile (tx, ty) du terrain à l'échelle e."""
+        cadre = pygame.Rect(tx * TUILE, ty * TUILE, TUILE + 2, TUILE + 2)      # +2 : les tuiles se chevauchent
+        r = cadre if zone is None else cadre.clip(zone)
+        if not r.w or not r.h:
+            return
+        d = Pinceau(surf, e, cadre.x, cadre.y)
+        clip = pygame.Rect(math.floor((r.x - cadre.x) * e), math.floor((r.y - cadre.y) * e),
+                           math.ceil(r.w * e) + 1, math.ceil(r.h * e) + 1)
+        surf.set_clip(clip)
+        surf.fill(MER_PROFONDE, clip)
+        self.peindre_cases(d, monde, self.cases_dans(r), self.prof)
+        surf.set_clip(None)
+
+    def terrain_zoom(self, monde, s, ox, oy, e, vue):
+        """Au zoom, le terrain est redessiné à la résolution de l'écran, par tuiles, quelques-unes par image ;
+        tant qu'il en manque (ou que le zoom bouge encore), on montre le terrain ordinaire agrandi en douceur."""
+        maintenant = time.perf_counter()
+        if e != self.hd_vu:
+            self.hd_vu, self.t_zoom = e, maintenant
+        stable = maintenant - self.t_zoom > .15
+        if stable and self.hd_e != e:
+            self.hd_e, self.tuiles = e, {}
+        T = TUILE
+        cadre = self.terrain.get_rect()
+        tx0, ty0 = max(0, vue.left // T), max(0, vue.top // T)
+        tx1, ty1 = min((cadre.right - 1) // T, (vue.right - 1) // T), min((cadre.bottom - 1) // T, (vue.bottom - 1) // T)
+        visibles = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
+        if stable:
+            cx, cy = vue.centerx / T, vue.centery / T
+            autour = [(tx, ty) for ty in range(max(0, ty0 - 1), min((cadre.bottom - 1) // T, ty1 + 1) + 1)
+                      for tx in range(max(0, tx0 - 1), min((cadre.right - 1) // T, tx1 + 1) + 1)]
+            manque = [k for k in visibles if k not in self.tuiles]
+            manque.sort(key=lambda k: (k[0] + .5 - cx) ** 2 + (k[1] + .5 - cy) ** 2)
+            if not manque:                  # tout est prêt : on prépare les tuiles voisines, pour le défilement
+                manque = [k for k in autour if k not in self.tuiles][:1]
+            for k in manque:
+                surf = pygame.Surface((math.ceil((T + 2) * e), math.ceil((T + 2) * e))).convert() \
+                    if pygame.display.get_surface() else pygame.Surface((math.ceil((T + 2) * e), math.ceil((T + 2) * e)))
+                self.peindre_tuile(monde, surf, e, *k)
+                self.tuiles[k] = surf
+                if time.perf_counter() - maintenant > .012:
+                    break
+            if len(self.tuiles) > 3 * len(autour) + 20:        # on oublie les tuiles loin de la vue
+                garde = set(autour)
+                self.tuiles = {k: v for k, v in self.tuiles.items() if k in garde}
+        s.fill(MER_PROFONDE)
+        if not (stable and all(k in self.tuiles for k in visibles)):
+            utile = vue.clip(cadre)
+            if utile.w and utile.h:
+                x0, y0 = round((utile.x - ox) * e), round((utile.y - oy) * e)
+                x1, y1 = round((utile.right - ox) * e), round((utile.bottom - oy) * e)
+                s.blit(pygame.transform.smoothscale(self.terrain.subsurface(utile), (x1 - x0, y1 - y0)), (x0, y0))
+        if self.hd_e == e:
+            for k in visibles:
+                t = self.tuiles.get(k)
+                if t is not None:
+                    s.blit(t, (round((k[0] * T - ox) * e), round((k[1] * T - oy) * e)))
 
     # ------------------------------------------------------------ mini-carte
     def mini_carte(self, largeur):
@@ -867,7 +1100,7 @@ class Rendu:
             if n[1] > SURF_H + 50:
                 n[1] = -n[2].get_height()
 
-    def dessiner_oiseaux(self, s, vue, t, dt):
+    def dessiner_oiseaux(self, D, vue, t, dt):
         """Élevé : quelques vols d'oiseaux qui traversent la vue."""
         if len(self.oiseaux) < 3 and random.random() < dt * .08:
             gauche = random.random() < .5
@@ -883,11 +1116,11 @@ class Rendu:
             if vue.x - 80 < o[0] < vue.right + 80:
                 restants.append(o)
             for ex, ey, ph in o[4]:
-                x, y = o[0] + ex - vue.x, o[1] + ey - vue.y
+                x, y = o[0] + ex, o[1] + ey
                 a = math.sin(t * 9 + ph) * 2.5
                 col = (40, 44, 56)
-                pygame.draw.line(s, col, (x - 4, y - a), (x, y))
-                pygame.draw.line(s, col, (x, y), (x + 4, y - a))
+                D.ligne(col, (x - 4, y - a), (x, y))
+                D.ligne(col, (x, y), (x + 4, y - a))
         self.oiseaux = restants
 
     def voile_ecran(self, taille):
@@ -944,64 +1177,77 @@ class Rendu:
         return segs
 
     # ------------------------------------------------------------ dessin
-    def chiffre(self, n):
-        if n not in self.chiffres:
-            p = police(10, gras=True)
+    def chiffre(self, n, J):
+        cache = J["chiffres"]
+        if n not in cache:
+            p = police(round(10 * J["e"] ** .75), gras=True)
             t = p.render(str(n), True, (255, 255, 255))
             o = p.render(str(n), True, (0, 0, 0))
-            s = pygame.Surface((t.get_width() + 2, t.get_height() + 2), pygame.SRCALPHA)
-            s.blit(o, (1, 1))
+            k = max(1, round(J["e"] ** .75))
+            s = pygame.Surface((t.get_width() + k + 1, t.get_height() + k + 1), pygame.SRCALPHA)
+            s.blit(o, (k, k))
             s.blit(t, (0, 0))
-            self.chiffres[n] = s
-        return self.chiffres[n]
+            cache[n] = s
+        return cache[n]
 
-    def habitation(self, niveau, camp):
-        """Sprite recadré + décalage par rapport au centre de la case."""
+    def habitation(self, niveau, camp, J=None):
+        """Sprite recadré + décalage (en pixels du sprite) par rapport au centre de la case."""
+        J = J or self.jeux[1.0]
         cle = (niveau, camp)
-        if cle not in self.cache_hab:
-            img = sprite_habitation(niveau, camp)
+        if cle not in J["hab"]:
+            q = J["e"]
+            img = sprite_habitation(niveau, camp, q)
             r = img.get_bounding_rect()
             k = ECHELLE_SPRITE[niveau][0]
-            self.cache_hab[cle] = (convertir(img.subsurface(r).copy()), r.x - int(52 * k), r.y - int(82 * k) + 2)
-        return self.cache_hab[cle]
+            J["hab"][cle] = (convertir(img.subsurface(r).copy()), r.x - int(52 * k) * q, r.y - int(82 * k) * q + 2 * q)
+        return J["hab"][cle]
 
-    def jauge(self, s, x, y, pop, camp):
+    def jauge(self, D, J, x, y, pop, camp):
         """Jauge de force au-dessus d'un fidèle (pleine pour un château plein ; échelle racine carrée)."""
         w = 26
-        r = pygame.Rect(int(x - w / 2), int(y), w, 5)
-        pygame.draw.rect(s, (12, 14, 24), r.inflate(2, 2))
-        pygame.draw.rect(s, (60, 60, 70), r)
-        pygame.draw.rect(s, melange(CAMPS[camp][1], (255, 255, 255), .2), (r.x, r.y, max(1, int(w * min(1, math.sqrt(pop / FORCE_MAX)))), 5))
-        ch = self.chiffre(pop)
-        s.blit(ch, (x - ch.get_width() // 2, y - ch.get_height() - 1))
+        D.rect((12, 14, 24), (x - w / 2 - 1, y - 1, w + 2, 7))
+        D.rect((60, 60, 70), (x - w / 2, y, w, 5))
+        D.rect(melange(CAMPS[camp][1], (255, 255, 255), .2), (x - w / 2, y, max(1 / D.e, w * min(1, math.sqrt(pop / FORCE_MAX))), 5))
+        ch = self.chiffre(pop, J)
+        X, Y = D.pt((x, y))
+        D.s.blit(ch, (X - ch.get_width() // 2, Y - ch.get_height() - 1))
 
     def dessiner(self, monde, t, cible, origine, positions=None, curseur=None, camp_local=0, territoire=True,
-                 nuages=True, zoom=1.0, selection=None):
-        """Dessine à l'échelle 1, sur `cible`, la partie du monde dont le coin haut-gauche est `origine`."""
+                 nuages=True, zoom=1.0, selection=None, echelle=1.0):
+        """Dessine sur `cible` la partie du monde dont le coin haut-gauche est `origine`, agrandie `echelle` fois.
+        Au-delà de 1, tout est dessiné directement à la résolution de l'écran : le zoom montre des détails
+        au lieu de gros pixels."""
         self.maj_terrain(monde)
         s = cible
+        e = echelle if echelle > 1.001 else 1.0
         ox, oy = origine
         w, h = s.get_size()
-        vue = pygame.Rect(ox, oy, w, h)
-        s.fill(MER_PROFONDE)
-        utile = vue.clip(self.terrain.get_rect())
-        if utile.w and utile.h:
-            s.blit(self.terrain, (utile.x - ox, utile.y - oy), utile)
+        vue = pygame.Rect(math.floor(ox), math.floor(oy), math.ceil(w / e) + 1, math.ceil(h / e) + 1)
+        D = Pinceau(s, e, ox, oy)
+        pt = D.pt
+        J = self.jeu(e)
+        q = J["e"]
+        if e == 1:
+            s.fill(MER_PROFONDE)
+            utile = vue.clip(self.terrain.get_rect())
+            if utile.w and utile.h:
+                s.blit(self.terrain, (utile.x - ox, utile.y - oy), utile)
+        else:
+            self.terrain_zoom(monde, s, ox, oy, e, vue)
         marge = vue.inflate(120, 160)
         dedans = marge.collidepoint
-        ligne = pygame.draw.line
         # reflets sur l'eau
         for (x, y, ph, vit, lg, col, cote) in self.reflets:
             if dedans(x, y):
                 a = math.sin(t * vit + ph)
                 if a > .45:
-                    dx = math.sin(t * .7 + ph) * 1.5 - ox if cote else -ox
-                    ligne(s, col, (x - lg / 2 + dx, y - oy), (x + lg / 2 + dx, y - oy), 1)
+                    dx = math.sin(t * .7 + ph) * 1.5 if cote else 0
+                    D.ligne(col, (x - lg / 2 + dx, y), (x + lg / 2 + dx, y), 1)
         if territoire and monde.limite_influence:
             col = melange(CAMPS[camp_local][1], (255, 255, 255), .35)
-            for (x1, y1), (x2, y2) in self.territoire(monde, camp_local):
-                if dedans(x1, y1):
-                    ligne(s, col, (x1 - ox, y1 - oy), (x2 - ox, y2 - oy), 2)
+            for a, b in self.territoire(monde, camp_local):
+                if dedans(*a):
+                    D.ligne(col, a, b, 2)
         # objets triés par profondeur
         hb = monde.habitations
         objets = []
@@ -1030,79 +1276,79 @@ class Rendu:
         dt = 0.0 if self.t_prec is None else clamp(t - self.t_prec, 0, .1)
         self.t_prec = t
         niv = self.niveau
-        ombres = self.ombres
+        ombres = J["ombres"]
         alea = random.random
         peu = len(self.particules) < 500
         for _, typ, o, x, y in objets:
             sx, sy = iso(x, y, alt(x, y))
             if not dedans(sx, sy):
                 continue
-            sx -= ox
-            sy -= oy
+            X, Y = pt((sx, sy))
             if typ == 0:
+                img = J[o[0]][o[1]]
                 if niv:
                     om = ombres["arbre"]
-                    blit(om, (sx - om.get_width() // 2 + 4, sy - om.get_height() // 2 + 2))
-                blit(o, (sx - o.get_width() // 2, sy - o.get_height() + 4))
+                    blit(om, (X - om.get_width() // 2 + 4 * q, Y - om.get_height() // 2 + 2 * q))
+                blit(img, (X - img.get_width() // 2, Y - img.get_height() + 4 * q))
             elif typ == 1:
-                img, dx, dy = self.habitation(o.niveau, o.camp)
+                img, dx, dy = self.habitation(o.niveau, o.camp, J)
                 if niv:
                     om = ombres[COTE_EMPRISE[o.niveau]]
-                    blit(om, (sx - om.get_width() // 2 + 6, sy - om.get_height() // 2 + 3))
-                blit(img, (sx + dx, sy + dy))
+                    blit(om, (X - om.get_width() // 2 + 6 * q, Y - om.get_height() // 2 + 3 * q))
+                blit(img, (X + dx, Y + dy))
                 if niv and o.niveau >= 2 and peu and alea() < dt * (.7 if niv == 1 else 1.3):
                     # fumée qui monte de la cheminée (maison, manoir, château)
-                    fx = sx + dx + img.get_width() * (.36 + .1 * alea()) + ox
-                    fy = sy + dy + img.get_height() * .22 + oy
+                    fx = sx + (dx + img.get_width() * (.36 + .1 * alea())) / q
+                    fy = sy + (dy + img.get_height() * .22) / q
                     gris = 196 + int(alea() * 40)
                     self.particules.append(Particule(fx, fy, 3 + alea() * 4, -11 - alea() * 6, 2.2 + alea(),
                                                      (gris, gris, gris + 6), 2.6 if niv == 1 else 3.2, -1.5))
             elif typ == 2:
                 if niv:
                     om = ombres["fidele"]
-                    blit(om, (sx - om.get_width() // 2 + 2, sy - om.get_height() // 2 + 1))
+                    blit(om, (X - om.get_width() // 2 + 2 * q, Y - om.get_height() // 2 + q))
                 if niv >= 2 and peu and o.pause <= 0 and o.duel is None and alea() < dt * 1.4:
-                    self.particules.append(Particule(sx + ox + (alea() - .5) * 6, sy + oy, (alea() - .5) * 10, -6, .5,
+                    self.particules.append(Particule(sx + (alea() - .5) * 6, sy, (alea() - .5) * 10, -6, .5,
                                                      (188, 170, 136), 1.6))
                 rang = rang_force(o.pop)
                 if o.mode in ("chevalier", "garde"):
                     rang = max(rang, 3)
                     a = .5 + .5 * math.sin(t * 5 + o.phase)
-                    pygame.draw.ellipse(s, melange((255, 214, 90), (255, 255, 255), a), (sx - 12, sy - 4, 24, 9), 2)
+                    D.ellipse(melange((255, 214, 90), (255, 255, 255), a), (sx - 12, sy - 4, 24, 9), 2)
                     for k in range(3):
                         ang = t * 3 + k * 2.094
-                        pygame.draw.circle(s, (255, 230, 120), (int(sx + math.cos(ang) * 11), int(sy - 14 + math.sin(ang) * 5)), 1)
-                imgs = self.fideles_img[o.camp][rang]
+                        D.cercle((255, 230, 120), (sx + math.cos(ang) * 11, sy - 14 + math.sin(ang) * 5), 1)
+                imgs = J["fideles"][o.camp][rang]
                 if o.duel is not None:          # combat : on lève l'arme, on frappe
                     k = 4 + int(t * 6 + o.phase) % 2
                     adv = par_id.get(o.duel)        # on fait face à son adversaire
                     droite = (adv.x - adv.y > o.x - o.y) if adv is not None else o.camp % 2 == 0
-                    img = imgs[k] if droite else self.fideles_miroir[o.camp][rang][k - 4]
-                    blit(img, (sx - 10 + (-2 if droite else 2), sy - 28))
+                    img = imgs[k] if droite else J["miroir"][o.camp][rang][k - 4]
+                    blit(img, (X - 10 * q + (-2 if droite else 2) * q, Y - 28 * q))
                 else:
                     k = int(t * 8 + o.phase) % 4 if o.pause <= 0 or positions else 0
-                    blit(imgs[k], (sx - 10, sy - 28))
+                    blit(imgs[k], (X - 10 * q, Y - 28 * q))
                 if o.vie < .5:                  # jauge de vie, seulement quand elle baisse : orange, puis rouge
-                    w = 16
+                    wv = 16
                     yv = int(sy - 32 - rang)
-                    pygame.draw.rect(s, (12, 14, 24), (int(sx - w / 2) - 1, yv - 1, w + 2, 4))
+                    D.rect((12, 14, 24), (int(sx - wv / 2) - 1, yv - 1, wv + 2, 4))
                     col = (90, 210, 90) if o.vie > .6 else (240, 180, 60) if o.vie > SEUIL_VIE_ROUGE else (235, 70, 60)
-                    pygame.draw.rect(s, col, (int(sx - w / 2), yv, max(1, int(w * o.vie)), 2))
+                    D.rect(col, (int(sx - wv / 2), yv, max(1, int(wv * o.vie)), 2))
                 if o.id == selection:
-                    self.jauge(s, sx, sy - 40 - rang, o.pop, o.camp)
+                    self.jauge(D, J, sx, sy - 40 - rang, o.pop, o.camp)
                 elif o.mode == "garde" or (zoom >= 1.5 and o.pop >= 7):
-                    ch = self.chiffre(o.pop)
-                    blit(ch, (sx - ch.get_width() // 2, sy - 40 - rang))
+                    ch = self.chiffre(o.pop, J)
+                    blit(ch, (X - ch.get_width() // 2, pt((sx, sy - 40 - rang))[1]))
             elif typ == 4:                  # point de rassemblement du chevalier : épée plantée, cercle qui pulse
                 coul = CAMPS[o][1]
                 a = .5 + .5 * math.sin(t * 4)
                 rr = 14 + 4 * a
-                pygame.draw.ellipse(s, melange(coul, (255, 230, 140), a), (sx - rr, sy - rr * .5, 2 * rr, rr), 2)
-                ligne(s, (236, 236, 250), (sx + 9, sy - 2), (sx + 9, sy - 24), 2)
-                ligne(s, (236, 192, 70), (sx + 4, sy - 17), (sx + 14, sy - 17), 2)
+                D.ellipse(melange(coul, (255, 230, 140), a), (sx - rr, sy - rr * .5, 2 * rr, rr), 2)
+                D.ligne((236, 236, 250), (sx + 9, sy - 2), (sx + 9, sy - 24), 2)
+                D.ligne((236, 192, 70), (sx + 4, sy - 17), (sx + 14, sy - 17), 2)
             else:                           # drapeau de ralliement
                 coul, sombre = CAMPS[o][1], CAMPS[o][2]
-                ligne(s, (70, 50, 34), (sx, sy), (sx, sy - 34), 2)
+                D.ligne((70, 50, 34), (sx, sy), (sx, sy - 34), 2)
                 pts = []
                 for k in range(7):
                     u = k / 6
@@ -1110,30 +1356,29 @@ class Rendu:
                 for k in range(6, -1, -1):
                     u = k / 6
                     pts.append((sx + 1 + u * 18, sy - 24 + math.sin(t * 6 - u * 4) * 2 * u))
-                pygame.draw.polygon(s, coul, pts)
-                pygame.draw.polygon(s, sombre, pts, 1)
-                pygame.draw.circle(s, (230, 200, 90), (int(sx), int(sy - 35)), 2)
+                D.poly(coul, pts)
+                D.poly(sombre, pts, 1)
+                D.cercle((230, 200, 90), (sx, sy - 35), 2)
         # effets
         for a in self.anneaux:
             u = 1 - a[3] / a[4]
             r = max(1, int(a[2] * u))
-            pygame.draw.ellipse(s, a[5], (a[0] - r - ox, a[1] - r * .5 - oy, 2 * r, r), 1)
+            D.ellipse(a[5], (a[0] - r, a[1] - r * .5, 2 * r, r), 1)
         for p in self.particules:
             r = max(1, int(p.r * (p.vie / p.duree) + .5))
-            pygame.draw.circle(s, p.col, (int(p.x - ox), int(p.y - oy)), r)
+            D.cercle(p.col, (p.x, p.y), r)
         if nuages:
-            for x, y, img, _ in self.nuages:
+            for (x, y, img, _), grand in zip(self.nuages, J["nuages"]):
                 if vue.colliderect((x, y, img.get_width(), img.get_height())):
-                    blit(img, (x - ox, y - oy))
+                    blit(grand, pt((x, y)))
         if niv >= 2:
-            self.dessiner_oiseaux(s, vue, t, dt)
+            self.dessiner_oiseaux(D, vue, t, dt)
         if curseur:
-            self.dessiner_curseur(s, monde, *curseur, t=t, origine=origine)
+            self.dessiner_curseur(D, monde, *curseur, t=t)
         return s
 
-    def dessiner_curseur(self, s, monde, i, j, outil, permis, camp, t=0.0, origine=(0, 0)):
-        ox, oy = origine
-        isoo = lambda a, b, hh: (iso(a, b, hh)[0] - ox, iso(a, b, hh)[1] - oy)
+    def dessiner_curseur(self, D, monde, i, j, outil, permis, camp, t=0.0):
+        isoo = iso
         h = monde.h
         col = (255, 236, 120) if permis else (240, 84, 70)
         zones = {1: (RAYON_SEISME, (255, 150, 60)), 3: (2, (130, 190, 90)), 4: (3, (200, 170, 130))}
@@ -1148,26 +1393,26 @@ class Rendu:
                 x = clamp(i + math.cos(a) * (rayon + .4), 0, N)
                 y = clamp(j + math.sin(a) * (rayon + .4), 0, N)
                 pts.append(isoo(x, y, monde.altitude(min(x, N - .01), min(y, N - .01))))
-            pygame.draw.polygon(s, coul if permis else col, pts, 2)
+            D.poly(coul if permis else col, pts, 2)
         elif outil == 5:                                     # chevalier : épée fantôme
             x, y = isoo(i, j, h[i][j])
-            pygame.draw.line(s, (236, 236, 250), (x, y - 4), (x, y - 26), 2)
-            pygame.draw.line(s, (236, 192, 70), (x - 5, y - 10), (x + 5, y - 10), 2)
+            D.ligne((236, 236, 250), (x, y - 4), (x, y - 26), 2)
+            D.ligne((236, 192, 70), (x - 5, y - 10), (x + 5, y - 10), 2)
         elif outil == 6:                                     # déluge : vagues
             x, y = isoo(i, j, h[i][j])
             for k in range(3):
                 pts = [(x - 16 + u * 4, y - 8 - k * 6 + math.sin(t * 5 + u + k) * 2) for u in range(9)]
-                pygame.draw.lines(s, (150, 200, 255), False, pts, 2)
+                D.lignes((150, 200, 255), False, pts, 2)
         elif outil == 2:                                     # appel : drapeau fantôme
             x, y = isoo(i, j, h[i][j])
-            pygame.draw.line(s, col, (x, y), (x, y - 26), 2)
-            pygame.draw.polygon(s, CAMPS[camp][1] if permis else col, [(x + 1, y - 26), (x + 14, y - 22), (x + 1, y - 18)])
+            D.ligne(col, (x, y), (x, y - 26), 2)
+            D.poly(CAMPS[camp][1] if permis else col, [(x + 1, y - 26), (x + 14, y - 22), (x + 1, y - 18)])
         pts = []
         for (a, b) in ((i - 1, j), (i, j - 1), (i + 1, j), (i, j + 1)):
             a2, b2 = int(clamp(a, 0, N)), int(clamp(b, 0, N))
             pts.append(isoo(a2, b2, h[a2][b2]))
         if outil == 0:
-            pygame.draw.polygon(s, col, pts, 1)
+            D.poly(col, pts, 1)
         x, y = isoo(i, j, h[i][j])
         r = 4 + math.sin(t * 6) * 1
-        pygame.draw.circle(s, col, (int(x), int(y)), int(r), 2)
+        D.cercle(col, (x, y), int(r), 2)

@@ -82,7 +82,8 @@ class Camera:
 
 
 class Compositeur:
-    """Dessine la vue de la caméra à l'écran : directement à 100 %, sinon via une petite image agrandie."""
+    """Dessine la vue de la caméra à l'écran : directement à 100 % et au-delà (à la résolution de l'écran),
+    via une image plus grande réduite en dessous de 100 %."""
 
     def __init__(self):
         self.tampon = None
@@ -91,6 +92,12 @@ class Compositeur:
         z = cam.zoom
         ox = math.floor(cam.x + secousse[0])
         oy = math.floor(cam.y + secousse[1])
+        if z > 1.001:           # agrandi : dessiné directement à la résolution de l'écran (vrais détails)
+            rendu.dessiner(kw.pop("monde"), kw.pop("t"), ecran, (cam.x + secousse[0], cam.y + secousse[1]),
+                           zoom=z, echelle=z, **kw)
+            if rendu.niveau >= 2:
+                ecran.blit(rendu.voile_ecran((W, H)), (0, 0))
+            return
         if abs(z - 1) < 1e-3:
             rendu.dessiner(kw.pop("monde"), kw.pop("t"), ecran, (ox, oy), zoom=z, **kw)
             if rendu.niveau >= 2:
