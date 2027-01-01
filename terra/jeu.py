@@ -951,7 +951,7 @@ class Partie:
         texte(ecran, f"zoom {self.cam.zoom * 100:.0f} %", (W - 22, 34), 12, GRIS, droite=True)
         if m.armageddon and m.gagnant is None:
             reste = max(0, int(DUREE_ARMAGEDDON - m.t_armageddon))
-            texte(ecran, f"Bataille finale : encore {reste // 60}:{reste % 60:02d}, puis le plus fort l'emporte",
+            texte(ecran, f"Bataille finale : encore {reste} s, puis le plus fort l'emporte",
                   (W // 2, 64), 15, (255, 120, 100), gras=True, centre=True)
         # ---- pouvoirs
         souris = pygame.mouse.get_pos() if not self.app.tactile else (-99, -99)

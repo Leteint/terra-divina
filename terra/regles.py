@@ -60,7 +60,8 @@ RAYON_MONTAGNE = 3
 HAUTEUR_MONTAGNE = 4        # niveaux ajoutés au sommet de la montagne
 RAYON_SEISME = 3
 DUREE_RASSEMBLEMENT = 45.0  # durée maximale du rassemblement du chevalier (on peut y mettre fin avant)
-DUREE_ARMAGEDDON = 120.0    # au-delà, la bataille finale est tranchée : le camp le plus fort l'emporte
+DUREE_ARMAGEDDON = 30.0     # au-delà, la bataille finale est tranchée : le camp le plus fort l'emporte
+ACCEL_ARMAGEDDON = 3.0      # pendant la bataille finale, on court (et on frappe plus vite)
 DUREE_APPEL = 30.0          # secondes pendant lesquelles le drapeau de ralliement reste planté
 
 INFLUENCE_HAB = 4           # rayon d'action du dieu autour d'une habitation (+ son niveau)

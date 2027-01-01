@@ -4,7 +4,7 @@ import random
 
 from .regles import (N, MAXH, COUT_CASE, FOI_DEPART, FOI_PAR_HABITANT, CROISSANCE,
                      VITESSE_FIDELE, USURE_DEHORS, USURE_EAU, SEUIL_REFUGE, RAYON_REFUGE, MAX_FIDELES, NIVEAUX, POUVOIRS, SEISME, APPEL,
-                     MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, FORCE_NIVEAU, CROISSANCE_NIVEAU, DUREE_ARMAGEDDON, COTE_EMPRISE, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
+                     MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, FORCE_NIVEAU, CROISSANCE_NIVEAU, DUREE_ARMAGEDDON, ACCEL_ARMAGEDDON, COTE_EMPRISE, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
                      RAYON_SEISME, DUREE_APPEL, DUREE_RASSEMBLEMENT, INFLUENCE_HAB, INFLUENCE_FIDELE,
                      DEPARTS, CAMPS, MAX_CAMPS, NOMS_PEUPLES, iles, equipes_de, clamp)
 
@@ -838,7 +838,7 @@ class Monde:
         tx, ty = f.cible
         dx, dy = tx - f.x, ty - f.y
         d = math.hypot(dx, dy)
-        pas = VITESSE_FIDELE * dt
+        pas = VITESSE_FIDELE * (ACCEL_ARMAGEDDON if f.mode == "armageddon" else 1) * dt
         if d <= pas:
             f.x, f.y = tx, ty
             return True
@@ -1186,7 +1186,7 @@ class Monde:
             f.t_coup -= dt
             if f.t_coup > 0:
                 continue
-            f.t_coup = self.rng.uniform(.28, .42)
+            f.t_coup = self.rng.uniform(.28, .42) / (ACCEL_ARMAGEDDON if self.armageddon else 1)
             # corps à corps : chaque coup coûte des forces AUX DEUX combattants ; le vainqueur garde
             # à peu près la différence (40 contre 10 : il en reste ~30). Un peu de hasard en plus.
             degats = max(1, min(f.pop, g.pop) // 3)
