@@ -1230,8 +1230,10 @@ class Partie:
             texte(s, f"{v}", (zone.right + 8, Yd(v) - 7), 11, (150, 150, 165), ombre=False)
         pygame.draw.rect(s, (70, 76, 100), zone, 1)
         texte(s, "force du peuple", (zone.x, 14), 13, TEXTE, gras=True)
+        lx = zone.x + texte_largeur("force du peuple", 13, True) + 12      # la légende suit le titre, quelle que soit la langue
         texte(s, "— trait plein : force (habitants × force de leur demeure)   ·   pointillés : nombre de demeures (échelle de droite)",
-              (zone.x + 130, 15), 12, GRIS, ombre=False)
+              (lx, 15), 12 if texte_largeur("— trait plein : force (habitants × force de leur demeure)   ·   pointillés : "
+                                            "nombre de demeures (échelle de droite)", 12) < zone.right - lx else 10, GRIS, ombre=False)
         # courbes : aire teintée + trait de force, pointillés des demeures
         for c in reversed(range(nc)):
             col = CAMPS[c][1]
