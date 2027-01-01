@@ -13,7 +13,7 @@ Terra Divina est un jeu libre et gratuit (licence GNU GPL v3), sans publicité n
 
 Le code source complet est public : https://github.com/Leteint/terra-divina
 
-Contact : gameterradavina@gmail.com
+Contact : gameterradivina@gmail.com
 
 ## English
 
@@ -26,4 +26,4 @@ Terra Divina is a free and open-source game (GNU GPL v3 licence), with no ads an
 
 The full source code is public: https://github.com/Leteint/terra-divina
 
-Contact: gameterradavina@gmail.com
+Contact: gameterradivina@gmail.com

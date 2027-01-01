@@ -2,7 +2,7 @@
 
 Titre (30 car. max) : **Terra Divina** (identique dans toutes les langues)
 Catégorie : Jeux → Stratégie · Gratuit · Sans publicité · Sans achat intégré
-Contact : gameterradavina@gmail.com · Site : https://github.com/Leteint/terra-divina
+Contact : gameterradivina@gmail.com · Site : https://github.com/Leteint/terra-divina
 Politique de confidentialité : https://github.com/Leteint/terra-divina/blob/main/docs/confidentialite.md
 
 ---
