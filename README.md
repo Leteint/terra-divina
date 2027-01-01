@@ -63,7 +63,12 @@ Si un joueur se déconnecte, l'ordinateur prend sa place.
 | Menu | ↑ ↓ puis Entrée, ou la souris |
 | Divers | Espace pause · M musique · T territoire · G grille · F11 plein écran · F1 aide · N deux fois : nouvelle île · Échap menu |
 
-La musique est composée par le jeu lui-même (nappes d'accords et harpe en ré mineur, mélodie improvisée à chaque partie) : aucun fichier audio.
+Les touches du clavier se changent une à une dans **Paramètres → Touches du clavier** (les flèches, Échap, F11 et le pavé numérique marchent toujours en plus).
+
+**Paramètres** (menu principal) : le morceau de musique, la musique oui / non, le niveau de détail graphique et les touches. Les réglages sont gardés d'une partie à l'autre (`~/.config/terra-divina/parametres.json` sous Linux, `%APPDATA%\TerraDivina` sous Windows, stockage de l'application sur Android).
+
+- **Musique** : composée par le jeu lui-même, aucun fichier audio, mélodie improvisée à chaque fois. Quatre morceaux : *L'île* (ré mineur), *L'aube* (sol majeur, plus vive), *La guerre des dieux* (la mineur, avec tambours), *La nuit sacrée* (mi dorien, lente) ; ou *Tous, tour à tour* (un nouveau morceau toutes les trois minutes environ).
+- **Détails graphiques** : *faible* (le plus rapide, par défaut sur téléphone) ; *moyen* (par défaut sur PC : relief mieux éclairé, textures d'herbe, de sable, de roche et de neige, écume sur les rivages, ombres au sol, fumée des cheminées, reflets plus nombreux) ; *élevé* (en plus : creux et crêtes modelés, touffes d'herbe et fleurs, poussière sous les pas, vols d'oiseaux, lumière d'ambiance).
 
 ## Règles en bref
 

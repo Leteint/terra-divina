@@ -79,8 +79,10 @@ LUMIERE = tuple(v / _Ln for v in _L)
 
 def eclairage(c):
     """Facteur de luminosité d'une case selon sa pente (lumière venant du haut-gauche de l'écran)."""
-    gx = ((c[1] + c[2]) - (c[0] + c[3])) * .5
-    gy = ((c[2] + c[3]) - (c[0] + c[1])) * .5
+    return eclairage_pente(((c[1] + c[2]) - (c[0] + c[3])) * .5, ((c[2] + c[3]) - (c[0] + c[1])) * .5)
+
+
+def eclairage_pente(gx, gy):
     nx, ny, nz = -gx * .62, -gy * .62, 1.0
     n = math.sqrt(nx * nx + ny * ny + nz * nz)
     d = (nx * LUMIERE[0] + ny * LUMIERE[1] + nz * LUMIERE[2]) / n
@@ -420,8 +422,26 @@ class Particule:
         self.col, self.r, self.g = col, r, g
 
 
+def sprite_ombre(w, h, alpha=70):
+    """Ombre douce posée au sol (ellipses concentriques)."""
+    s = pygame.Surface((w, h), pygame.SRCALPHA)
+    for k in range(5, 0, -1):
+        u = k / 5
+        pygame.draw.ellipse(s, (0, 0, 0, int(alpha / 5)), ((1 - u) * w / 2, (1 - u) * h / 2, u * w, u * h))
+    return s
+
+
+NIVEAUX_DETAIL = {"faible": 0, "moyen": 1, "eleve": 2}
+
+
 class Rendu:
-    def __init__(self):
+    def __init__(self, details="faible"):
+        self.niveau = NIVEAUX_DETAIL.get(details, 0)   # 0 faible (le plus rapide), 1 moyen, 2 élevé
+        self.ombres = {"fidele": convertir(sprite_ombre(16, 6, 80)), "arbre": convertir(sprite_ombre(26, 9, 75)),
+                       1: convertir(sprite_ombre(34, 13)), 2: convertir(sprite_ombre(58, 21)), 3: convertir(sprite_ombre(84, 30))}
+        self.t_prec = None
+        self.oiseaux = []
+        self.voile = None
         self.terrain = None
         self.masque = None
         self.prof = None
@@ -448,6 +468,12 @@ class Rendu:
         self.chiffres = {}
         self.grille = True
 
+    def regler_details(self, details):
+        self.niveau = NIVEAUX_DETAIL.get(details, 0)
+        self.terrain = None             # tout le terrain sera redessiné
+        self.version = -1
+        self.oiseaux = []
+
     # ------------------------------------------------------------ terrain
     def profondeurs(self, monde):
         """Distance (en cases) de chaque case d'eau à la terre la plus proche, jusqu'à 6."""
@@ -472,7 +498,7 @@ class Rendu:
                     file.append((a, b))
         return prof
 
-    def couleur_case(self, monde, i, j, prof):
+    def couleur_case(self, monde, i, j, prof, lum=None):
         c = monde.coins(i, j)
         bruit = hachage(i, j)
         if max(c) == 0:
@@ -489,7 +515,71 @@ class Rendu:
             base = couleur_altitude(moy)
             if 1 <= moy < 5:            # nuances dans l'herbe
                 base = melange(base, (150, 170, 74), hachage(i // 3, j // 3, 5) * .22)
-        return teinte(base, eclairage(c) * (1 + (bruit - .5) * .07)), False
+        lum = eclairage(c) if lum is None else lum
+        if self.niveau >= 2:            # creux un peu plus sombres, crêtes un peu plus claires
+            lum *= self.relief_local(monde, i, j, moy)
+        return teinte(base, lum * (1 + (bruit - .5) * .07)), False
+
+    def relief_local(self, monde, i, j, moy):
+        h = monde.h
+        tot = n = 0
+        for a in range(max(0, i - 2), min(N, i + 3), 2):
+            for b in range(max(0, j - 2), min(N, j + 3), 2):
+                tot += h[a][b] + h[a + 1][b + 1]
+                n += 2
+        return 1 + clamp((moy - tot / n) * .05, -.12, .07)
+
+    def details_case(self, surf, monde, i, j, c, col):
+        """Moyen et élevé : grains, touffes, fleurs, fissures ou éclats de neige, selon le terrain."""
+        moy = sum(c) / 4
+        el = self.niveau >= 2
+
+        def point(u, v):
+            h = c[0] * (1 - u) * (1 - v) + c[1] * u * (1 - v) + c[2] * u * v + c[3] * (1 - u) * v
+            x, y = iso(i + u, j + v, h)
+            return int(x), int(y)
+        r = lambda k: hachage(i, j, 100 + k)
+        if min(c) == 0 or moy < 1.05:                      # sable
+            for k in range(4 if el else 3):
+                x, y = point(.15 + r(k) * .7, .15 + r(k + 9) * .7)
+                surf.set_at((x, y), teinte(col, .86 if r(k + 20) < .5 else 1.1))
+        elif moy < 5.0:                                    # herbe
+            for k in range(5 if el else 3):
+                x, y = point(.15 + r(k) * .7, .15 + r(k + 9) * .7)
+                pygame.draw.rect(surf, teinte(col, .84 if r(k + 20) < .6 else 1.1), (x, y, 2, 1))
+            if el:
+                for k in range(2):
+                    x, y = point(.2 + r(k + 30) * .6, .2 + r(k + 40) * .6)
+                    herbe = teinte(col, .78)
+                    pygame.draw.line(surf, herbe, (x, y), (x - 1, y - 3))
+                    pygame.draw.line(surf, herbe, (x + 1, y), (x + 2, y - 3))
+                if r(50) < .09:
+                    x, y = point(.3 + r(51) * .4, .3 + r(52) * .4)
+                    fl = ((250, 244, 230), (252, 220, 90), (230, 110, 120), (170, 150, 240))[int(r(53) * 3.99)]
+                    surf.set_at((x, y - 1), fl)
+                    surf.set_at((x + 1, y), fl)
+                    surf.set_at((x, y), teinte(fl, .8))
+        elif moy < 6.9:                                    # roche : fissures
+            for k in range(2):
+                x, y = point(.2 + r(k) * .6, .2 + r(k + 9) * .6)
+                pygame.draw.line(surf, teinte(col, .78), (x, y), (x + 3 - int(r(k + 60) * 6), y + 1 + int(r(k + 70) * 2)))
+        else:                                              # neige : éclats
+            for k in range(3 if el else 2):
+                x, y = point(.15 + r(k) * .7, .15 + r(k + 9) * .7)
+                surf.set_at((x, y), (255, 255, 255) if r(k + 20) < .5 else (200, 214, 236))
+
+    def ecume(self, surf, monde, i, j, col):
+        """Moyen et élevé : une bande d'écume le long des rivages."""
+        clair = melange(col, (236, 244, 250), .45 if self.niveau >= 2 else .32)
+        for (a, b), (p, q) in (((i - 1, j), ((i, j), (i, j + 1))), ((i + 1, j), ((i + 1, j), (i + 1, j + 1))),
+                               ((i, j - 1), ((i, j), (i + 1, j))), ((i, j + 1), ((i, j + 1), (i + 1, j + 1)))):
+            if not (0 <= a < N and 0 <= b < N) or monde.eau(a, b):
+                continue
+            ci, cj = i + .5, j + .5            # la bande va du bord vers le centre de la case d'eau
+            k = .22
+            pts = [iso(*p, 0), iso(*q, 0), iso(q[0] + (ci - q[0]) * k, q[1] + (cj - q[1]) * k, 0),
+                   iso(p[0] + (ci - p[0]) * k, p[1] + (cj - p[1]) * k, 0)]
+            pygame.draw.polygon(surf, clair, pts)
 
     def bbox_case(self, i, j):
         x0, _ = iso(i, j + 1, 0)
@@ -531,7 +621,23 @@ class Rendu:
                 c = monde.coins(i, j)
                 pts = [iso(i, j, c[0]), iso(i + 1, j, c[1]), iso(i + 1, j + 1, c[2]), iso(i, j + 1, c[3])]
                 col, eau = self.couleur_case(monde, i, j, prof)
-                pygame.draw.polygon(surf, col, pts)
+                if self.niveau and not eau and not (c[0] == c[1] == c[2] == c[3]):
+                    # moyen et élevé : deux triangles éclairés chacun selon sa pente, le relief se lit mieux
+                    moy_l = eclairage(c)       # on ne garde qu'une part de l'écart : pas de damier trop franc
+                    la = moy_l + (eclairage_pente(c[1] - c[0], c[2] - c[1]) - moy_l) * .35
+                    lb = moy_l + (eclairage_pente(c[2] - c[3], c[3] - c[0]) - moy_l) * .35
+                    ca, _ = self.couleur_case(monde, i, j, prof, la)
+                    cb, _ = self.couleur_case(monde, i, j, prof, lb)
+                    pygame.draw.polygon(surf, ca, (pts[0], pts[1], pts[2]))
+                    pygame.draw.polygon(surf, cb, (pts[0], pts[2], pts[3]))
+                    col = melange(ca, cb, .5)
+                else:
+                    pygame.draw.polygon(surf, col, pts)
+                if self.niveau:
+                    if eau and prof[i][j] == 1:
+                        self.ecume(surf, monde, i, j, col)
+                    elif not eau and (i, j) not in monde.marais:
+                        self.details_case(surf, monde, i, j, c, col)
                 if not eau:
                     if (i, j) in monde.marais:
                         self.dessiner_marais(surf, i, j, c[0])
@@ -569,7 +675,7 @@ class Rendu:
                 d = prof[i][j]
                 if d == 0:
                     continue
-                densite = 1.4 if d == 1 else (.5 if d < 4 else .3)
+                densite = (1.4 if d == 1 else (.5 if d < 4 else .3)) * (1, 1.5, 2.1)[self.niveau]
                 n = int(densite) + (1 if rng.random() < densite % 1 else 0)
                 for _ in range(n):
                     u, v = rng.uniform(.15, .85), rng.uniform(.15, .85)
@@ -760,6 +866,47 @@ class Rendu:
             if n[1] > SURF_H + 50:
                 n[1] = -n[2].get_height()
 
+    def dessiner_oiseaux(self, s, vue, t, dt):
+        """Élevé : quelques vols d'oiseaux qui traversent la vue."""
+        if len(self.oiseaux) < 3 and random.random() < dt * .08:
+            gauche = random.random() < .5
+            y = vue.y + random.uniform(.1, .7) * vue.h
+            x = vue.x - 30 if gauche else vue.right + 30
+            vx = random.uniform(34, 50) * (1 if gauche else -1)
+            vol = [(random.uniform(-14, 14), random.uniform(-10, 10), random.uniform(0, 6.28)) for _ in range(random.randint(3, 6))]
+            self.oiseaux.append([x, y, vx, random.uniform(-4, 4), vol])
+        restants = []
+        for o in self.oiseaux:
+            o[0] += o[2] * dt
+            o[1] += o[3] * dt
+            if vue.x - 80 < o[0] < vue.right + 80:
+                restants.append(o)
+            for ex, ey, ph in o[4]:
+                x, y = o[0] + ex - vue.x, o[1] + ey - vue.y
+                a = math.sin(t * 9 + ph) * 2.5
+                col = (40, 44, 56)
+                pygame.draw.line(s, col, (x - 4, y - a), (x, y))
+                pygame.draw.line(s, col, (x, y), (x + 4, y - a))
+        self.oiseaux = restants
+
+    def voile_ecran(self, taille):
+        """Élevé : lumière chaude venue du haut à gauche et bords de l'écran un peu assombris."""
+        if self.voile is None or self.voile.get_size() != taille:
+            w, h = taille
+            petit = pygame.Surface((64, 36), pygame.SRCALPHA)
+            for y in range(36):
+                for x in range(64):
+                    u, v = x / 63 * 2 - 1, y / 35 * 2 - 1
+                    d = min(1.0, math.hypot(u, v) / 1.35)
+                    bord = int(150 * d ** 3)
+                    chaud = max(0.0, 1 - math.hypot(u + .9, v + .9) / 1.3)
+                    if chaud > bord / 255:
+                        petit.set_at((x, y), (255, 226, 160, int(34 * chaud)))
+                    else:
+                        petit.set_at((x, y), (8, 10, 24, bord // 2))
+            self.voile = pygame.transform.smoothscale(petit, (w, h))
+        return self.voile
+
     def decalage_secousse(self, t):
         if self.secousse <= 0:
             return 0, 0
@@ -878,6 +1025,12 @@ class Rendu:
         objets.sort(key=lambda o: o[0])
         alt = monde.altitude
         blit = s.blit
+        dt = 0.0 if self.t_prec is None else clamp(t - self.t_prec, 0, .1)
+        self.t_prec = t
+        niv = self.niveau
+        ombres = self.ombres
+        alea = random.random
+        peu = len(self.particules) < 500
         for _, typ, o, x, y in objets:
             sx, sy = iso(x, y, alt(x, y))
             if not dedans(sx, sy):
@@ -885,11 +1038,30 @@ class Rendu:
             sx -= ox
             sy -= oy
             if typ == 0:
+                if niv:
+                    om = ombres["arbre"]
+                    blit(om, (sx - om.get_width() // 2 + 4, sy - om.get_height() // 2 + 2))
                 blit(o, (sx - o.get_width() // 2, sy - o.get_height() + 4))
             elif typ == 1:
                 img, dx, dy = self.habitation(o.niveau, o.camp)
+                if niv:
+                    om = ombres[COTE_EMPRISE[o.niveau]]
+                    blit(om, (sx - om.get_width() // 2 + 6, sy - om.get_height() // 2 + 3))
                 blit(img, (sx + dx, sy + dy))
+                if niv and o.niveau >= 2 and peu and alea() < dt * (.7 if niv == 1 else 1.3):
+                    # fumée qui monte de la cheminée (maison, manoir, château)
+                    fx = sx + dx + img.get_width() * (.36 + .1 * alea()) + ox
+                    fy = sy + dy + img.get_height() * .22 + oy
+                    gris = 196 + int(alea() * 40)
+                    self.particules.append(Particule(fx, fy, 3 + alea() * 4, -11 - alea() * 6, 2.2 + alea(),
+                                                     (gris, gris, gris + 6), 2.6 if niv == 1 else 3.2, -1.5))
             elif typ == 2:
+                if niv:
+                    om = ombres["fidele"]
+                    blit(om, (sx - om.get_width() // 2 + 2, sy - om.get_height() // 2 + 1))
+                if niv >= 2 and peu and o.pause <= 0 and o.duel is None and alea() < dt * 1.4:
+                    self.particules.append(Particule(sx + ox + (alea() - .5) * 6, sy + oy, (alea() - .5) * 10, -6, .5,
+                                                     (188, 170, 136), 1.6))
                 rang = rang_force(o.pop)
                 if o.mode in ("chevalier", "garde"):
                     rang = max(rang, 3)
@@ -906,7 +1078,7 @@ class Rendu:
                 else:
                     k = int(t * 8 + o.phase) % 4 if o.pause <= 0 or positions else 0
                     blit(imgs[k], (sx - 10, sy - 28))
-                if o.vie < .97:                 # jauge de vie : verte, puis orange, puis rouge
+                if o.vie < .5:                  # jauge de vie, seulement quand elle baisse : orange, puis rouge
                     w = 16
                     yv = int(sy - 32 - rang)
                     pygame.draw.rect(s, (12, 14, 24), (int(sx - w / 2) - 1, yv - 1, w + 2, 4))
@@ -949,6 +1121,8 @@ class Rendu:
             for x, y, img, _ in self.nuages:
                 if vue.colliderect((x, y, img.get_width(), img.get_height())):
                     blit(img, (x - ox, y - oy))
+        if niv >= 2:
+            self.dessiner_oiseaux(s, vue, t, dt)
         if curseur:
             self.dessiner_curseur(s, monde, *curseur, t=t, origine=origine)
         return s

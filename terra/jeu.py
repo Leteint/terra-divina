@@ -11,12 +11,13 @@ from .regles import (N, W, H, FPS, MAXH, ZOOM_MIN, ZOOM_MAX, SURF_W, SURF_H, CAM
                      CADENCE_RESEAU, PORT_TCP, FORCE_NIVEAU, COTE_EMPRISE, clamp)
 from .monde import Monde
 from .ia import IA
-from .musique import Musique
+from .musique import Musique, NOMS as NOMS_MUSIQUES, ORDRE as ORDRE_MUSIQUES, TOUR_A_TOUR
+from .parametres import Parametres, ACTIONS as ACTIONS_TOUCHES, DETAILS, NOMS_DETAILS
 from .plateforme import ANDROID, nom_appareil, autoriser_diffusion
 from . import reseau
 from .rendu import Rendu, iso, inverse_iso, MER_PROFONDE, teinte, melange, sprite_habitation, rang_force, RANGS
 from .interface import (panneau, texte, titre_dore, icone_flamme, icone_peuple, icone_maison, icone_pouvoir,
-                        Bouton, Saisie, OR, OR_SOMBRE, TEXTE, GRIS)
+                        Bouton, Saisie, OR, OR_SOMBRE, TEXTE, GRIS, ENCRE)
 
 ROUGE_ERREUR = (255, 120, 100)
 VERT = (150, 230, 140)
@@ -42,10 +43,9 @@ APPUI_LONG = .65      # doigt posé sans bouger plus longtemps : action longue (
 GLISSE = 22           # pixels de déplacement au-delà desquels le doigt fait défiler la vue (pas d'action)
 REPOS_GESTE = .3      # après un glisser ou un pincement, les touchers sont ignorés ce temps-là
 
-DIRECTIONS = {   # touche -> déplacement à l'écran (dx, dy)
-    pygame.K_LEFT: (-1, 0), pygame.K_q: (-1, 0), pygame.K_RIGHT: (1, 0), pygame.K_d: (1, 0),
-    pygame.K_UP: (0, -1), pygame.K_z: (0, -1), pygame.K_DOWN: (0, 1), pygame.K_s: (0, 1),
-}
+FLECHES = {pygame.K_LEFT: (-1, 0), pygame.K_RIGHT: (1, 0), pygame.K_UP: (0, -1), pygame.K_DOWN: (0, 1)}   # toujours actives
+SENS = {"gauche": (-1, 0), "droite": (1, 0), "haut": (0, -1), "bas": (0, 1)}   # touches réglables
+POUVOIR_KP = {getattr(pygame, f"K_KP{k + 1}"): k for k in range(8)}          # pavé numérique, toujours actif
 
 
 # ====================================================================== caméra
@@ -91,12 +91,16 @@ class Compositeur:
         oy = math.floor(cam.y + secousse[1])
         if abs(z - 1) < 1e-3:
             rendu.dessiner(kw.pop("monde"), kw.pop("t"), ecran, (ox, oy), zoom=z, **kw)
+            if rendu.niveau >= 2:
+                ecran.blit(rendu.voile_ecran((W, H)), (0, 0))
             return
         taille = (max(1, round(W / z)), max(1, round(H / z)))
         if self.tampon is None or self.tampon.get_size() != taille:
             self.tampon = pygame.Surface(taille).convert() if pygame.display.get_surface() else pygame.Surface(taille)
         rendu.dessiner(kw.pop("monde"), kw.pop("t"), self.tampon, (ox, oy), zoom=z, **kw)
         pygame.transform.scale(self.tampon, (W, H), ecran)
+        if rendu.niveau >= 2:
+            ecran.blit(rendu.voile_ecran((W, H)), (0, 0))
 
 
 # ====================================================================== partie
@@ -112,7 +116,7 @@ class Partie:
         self.hote = hote
         self.camp = camp if camp is not None else (1 if mode == "client" else 0)
         self.liens = list(hote.liens) if hote is not None else []      # (camp, connexion) des joueurs distants
-        self.rendu = Rendu()
+        self.rendu = Rendu(app.param.details)
         self.compositeur = Compositeur()
         self.cam = Camera()
         self.outil = MODELER
@@ -305,18 +309,22 @@ class Partie:
             return                          # clic simulé par Android à partir d'un doigt : déjà traité
         if e.type == pygame.KEYDOWN:
             k = e.key
-            sc = getattr(e, "scancode", 0)
-            if k in DIRECTIONS:
+            P = self.app.param
+            sens = self.sens_touche(e)
+            if sens:
                 self.passer_clavier()
-                self.deplacer_curseur(appuyee=k)
+                self.deplacer_curseur(appuyee=sens)
                 self.t_dep = .28
                 return
-            if k in (pygame.K_e, pygame.K_a, pygame.K_r, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_BACKSPACE):
+            act = next((a for a in ("elever", "abaisser", "aplanir", "lancer") if P.est(e, a)), None)
+            if act is None and k in (pygame.K_KP_ENTER, pygame.K_BACKSPACE):
+                act = "lancer" if k == pygame.K_KP_ENTER else "abaisser"
+            if act:
                 self.passer_clavier()
-                self.action_clavier(k)
+                self.action_clavier(act)
                 self.t_act = .35
                 return
-            if k == pygame.K_TAB:
+            if P.est(e, "maison"):
                 self.passer_clavier()
                 self.maison_suivante(-1 if e.mod & pygame.KMOD_SHIFT else 1)
                 return
@@ -329,48 +337,35 @@ class Partie:
                 else:
                     self.quitter()
                 return
-            if k == pygame.K_SPACE:
+            pouvoir = next((n for n in range(8) if P.est(e, f"p{n}")), POUVOIR_KP.get(k))
+            if P.est(e, "pause"):
                 if self.mode == "client":
                     if self.connexion:
                         self.connexion.envoyer({"t": "pause"})
                 else:
                     self.pause = not self.pause
-            elif k == pygame.K_n and self.mode != "client":
+            elif P.est(e, "nouvelle") and self.mode != "client":
                 if self.t - self.t_n < 2.5 or self.monde.gagnant is not None:
                     self.nouvelle_partie()
                     self.dire("Nouvelle île !")
                 else:
                     self.t_n = self.t
-                    self.dire("Encore N : nouvelle île", OR, 2.5)
-            elif k in (pygame.K_F1, pygame.K_h):
+                    self.dire(f"Encore {P.nom('nouvelle')} : nouvelle île", OR, 2.5)
+            elif P.est(e, "aide"):
                 self.aide = not self.aide
                 self.t_aide = 1e9
-            elif k == pygame.K_g:
+            elif P.est(e, "grille"):
                 self.rendu.grille = not self.rendu.grille
                 self.rendu.terrain = None
                 self.rendu.version = -1
                 self.monde.sales = None
-            elif k == pygame.K_t:
+            elif P.est(e, "territoire"):
                 self.territoire = not self.territoire
-            elif sc in (pygame.KSCAN_1, pygame.KSCAN_KP_1) or k == pygame.K_KP1:
-                self.outil = MODELER            # touches 1 2 3 du haut du clavier, quelle que soit la disposition
-            elif sc in (pygame.KSCAN_2, pygame.KSCAN_KP_2) or k == pygame.K_KP2:
-                self.outil = SEISME
-            elif sc in (pygame.KSCAN_3, pygame.KSCAN_KP_3) or k == pygame.K_KP3:
-                self.outil = APPEL
-            elif sc in (pygame.KSCAN_4, pygame.KSCAN_KP_4) or k == pygame.K_KP4:
-                self.outil = MARAIS
-            elif sc in (pygame.KSCAN_5, pygame.KSCAN_KP_5) or k == pygame.K_KP5:
-                self.outil = MONTAGNE
-            elif sc in (pygame.KSCAN_6, pygame.KSCAN_KP_6) or k == pygame.K_KP6:
-                self.choisir_outil(CHEVALIER)
-            elif sc in (pygame.KSCAN_7, pygame.KSCAN_KP_7) or k == pygame.K_KP7:
-                self.outil = DELUGE
-            elif sc in (pygame.KSCAN_8, pygame.KSCAN_KP_8) or k == pygame.K_KP8:
-                self.choisir_outil(ARMAGEDDON)
-            elif k in (pygame.K_PLUS, pygame.K_KP_PLUS, pygame.K_EQUALS, pygame.K_PAGEUP):
+            elif pouvoir is not None:
+                self.choisir_outil(pouvoir)
+            elif P.est(e, "zoom_plus") or k in (pygame.K_PLUS, pygame.K_KP_PLUS, pygame.K_EQUALS):
                 self.cam.zoomer(1.25)
-            elif k in (pygame.K_MINUS, pygame.K_KP_MINUS, pygame.K_PAGEDOWN):
+            elif P.est(e, "zoom_moins") or k in (pygame.K_MINUS, pygame.K_KP_MINUS):
                 self.cam.zoomer(1 / 1.25)
             elif k in (pygame.K_HOME, pygame.K_KP0):
                 self.cam.zoomer(1 / self.cam.zoom)
@@ -530,12 +525,23 @@ class Partie:
             if self.kc is None:
                 self.kc = self.sommet_sous(W // 2, H // 2) or (N // 2, N // 2)
 
+    def sens_touche(self, e):
+        """Déplacement (dx, dy) demandé par une touche : flèches, ou touches réglées (ZQSD par défaut)."""
+        if e.key in FLECHES:
+            return FLECHES[e.key]
+        return next((d for a, d in SENS.items() if self.app.param.est(e, a)), None)
+
+    def sens_tenus(self, k):
+        """Directions dont la touche est enfoncée."""
+        out = [d for t, d in FLECHES.items() if k[t]]
+        out += [d for a, d in SENS.items() if self.app.param.tenue(a, k)]
+        return out
+
     def deplacer_curseur(self, pas=1, appuyee=None):
         k = pygame.key.get_pressed()
         dx = dy = 0
-        for touche, (a, b) in DIRECTIONS.items():
-            if k[touche] or touche == appuyee:
-                dx, dy = dx + a, dy + b
+        for a, b in set(self.sens_tenus(k) + ([appuyee] if appuyee else [])):
+            dx, dy = dx + a, dy + b
         dx, dy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
         if not dx and not dy:
             return
@@ -547,23 +553,24 @@ class Partie:
         i, j = self.kc
         self.kc = (int(clamp(i + di * pas, 1, N - 1)), int(clamp(j + dj * pas, 1, N - 1)))
 
-    def action_clavier(self, k):
+    def action_clavier(self, act):
+        """act : "elever", "abaisser", "aplanir" ou "lancer" (le pouvoir choisi)."""
         if self.monde.gagnant is not None:
-            if k in (pygame.K_RETURN, pygame.K_KP_ENTER) and self.t_fin > 1 and self.mode != "client":
+            if act == "lancer" and self.t_fin > 1 and self.mode != "client":
                 self.nouvelle_partie()
             return
         if self.perdu or self.attente_etat or self.kc is None:
             return
         i, j = self.kc
-        if k in (pygame.K_a, pygame.K_BACKSPACE):
+        if act == "abaisser":
             if self.outil != MODELER:
                 self.outil = MODELER
             else:
                 self.executer("agir", i, j, -1)
-        elif k == pygame.K_r:
+        elif act == "aplanir":
             self.outil = MODELER
             self.executer("aplanir", i, j)
-        elif k == pygame.K_e or self.outil == MODELER:
+        elif act == "elever" or self.outil == MODELER:
             self.outil = MODELER
             self.executer("agir", i, j, 1)
         else:
@@ -584,16 +591,16 @@ class Partie:
         if not self.clavier or self.kc is None:
             return
         k = pygame.key.get_pressed()
-        if any(k[t] for t in DIRECTIONS):
+        if self.sens_tenus(k):
             self.t_dep -= dt
             if self.t_dep <= 0:
                 self.deplacer_curseur()
                 self.t_dep = .065
-        for t in (pygame.K_e, pygame.K_a, pygame.K_r):
-            if k[t]:
+        for act in ("elever", "abaisser", "aplanir"):
+            if self.app.param.tenue(act, k):
                 self.t_act -= dt
                 if self.t_act <= 0:
-                    self.action_clavier(t)
+                    self.action_clavier(act)
                     self.t_act = .14
                 break
         # la caméra suit le curseur
@@ -1050,15 +1057,17 @@ class Partie:
                 texte(ecran, a, (r.x + 12, r.y + 10 + 24 * n), 15, OR, gras=True)
                 texte(ecran, b, (r.x + 98, r.y + 10 + 24 * n), 15, TEXTE)
             return
+        t = self.app.param.nom
         lignes = [
-            ("Clavier", "flèches / ZQSD : curseur (Maj : plus vite)"),
-            ("", "E : élever · A : abaisser · R : aplanir autour"),
-            ("", "Tab : vos habitations · Entrée : lancer le pouvoir"),
+            ("Clavier", f"flèches / {t('haut')}{t('gauche')}{t('bas')}{t('droite')} : curseur (Maj : plus vite)"),
+            ("", f"{t('elever')} : élever · {t('abaisser')} : abaisser · {t('aplanir')} : aplanir autour"),
+            ("", f"{t('maison')} : vos habitations · {t('lancer')} : lancer le pouvoir"),
             ("Souris", "clic gauche : élever · clic droit : abaisser"),
-            ("Pouvoirs", "touches 1 à 8 ou clic sur les boutons en bas"),
-            ("Zoom", "molette ou + / -   ·   Origine : 100 %"),
-            ("Divers", "Espace : pause · T : territoire · M : musique"),
-            ("", "F11 : plein écran · N N : nouvelle île · Échap : menu"),
+            ("Pouvoirs", f"touches {t('p0')} à {t('p7')} ou clic sur les boutons en bas"),
+            ("Zoom", f"molette ou + / -   ·   {t('zoom_plus')} / {t('zoom_moins')}   ·   Origine : 100 %"),
+            ("Divers", f"{t('pause')} : pause · {t('territoire')} : territoire · {t('musique')} : musique"),
+            ("", f"F11 : plein écran · {t('nouvelle')} {t('nouvelle')} : nouvelle île · Échap : menu"),
+            ("", "touches à choisir : menu → Paramètres"),
             ("But", "aplanissez : vos fidèles bâtissent plus grand"),
             ("", "vous n'agissez que sur votre territoire (pointillés)"),
         ]
@@ -1126,6 +1135,7 @@ class Menu:
         self.t_liste = 0.0
         self.parties = []
         self.sel = None                 # bouton choisi au clavier
+        self.attente_touche = None      # page des touches : action qui attend sa nouvelle touche
         if app.demo is None:
             app.demo = Partie(app, "demo")
         self.titre = titre_dore("Terra Divina", 92)
@@ -1157,7 +1167,27 @@ class Menu:
             bouton(0, "Jouer contre l'ordinateur", lambda: self.aller("solo"), "un dieu rival, une île")
             bouton(1, "Partie en réseau local", lambda: self.aller("reseau"), "deux PC sur le même réseau")
             bouton(2, "Bac à sable", lambda: self.app.aller(Partie(self.app, "bac")), "modeler en paix, sans adversaire")
-            bouton(3, "Quitter", self.app.quitter)
+            bouton(3, "Paramètres", lambda: self.aller("parametres"), "musique, graphismes, touches")
+            bouton(4, "Quitter", self.app.quitter)
+        elif self.page == "parametres":
+            P, mus = self.app.param, self.app.musique
+            bouton(0, f"Musique : {NOMS_MUSIQUES.get(P.musique, '?')}", self.musique_suivante, "cliquer pour changer de morceau",
+                   largeur=460)
+            bouton(1, f"Musique {'activée' if mus.active else 'coupée'}", self.basculer_musique,
+                   f"touche {P.nom('musique')} en jeu", largeur=460)
+            bouton(2, f"Détails graphiques : {NOMS_DETAILS[P.details]}", self.details_suivants,
+                   "faible : le plus rapide · moyen · élevé : le plus beau", largeur=460)
+            bouton(3, "Touches du clavier", lambda: self.aller("touches"), "les choisir une à une", largeur=460)
+            bouton(4, "Retour", lambda: self.aller("principal"), largeur=460)
+        elif self.page == "touches":
+            P = self.app.param
+            for n, (act, lib, _) in enumerate(ACTIONS_TOUCHES):
+                col, lig = divmod(n, 13)
+                touche = "appuyez sur une touche…" if self.attente_touche == act else P.nom(act)
+                b.append(BoutonTouche((W // 2 - 540 + col * 550, 222 + lig * 31, 530, 28), lib, touche,
+                                      (lambda a=act: self.capturer(a)), self.attente_touche == act))
+            b.append(Bouton((W // 2 - 300, 650, 280, 40), "Touches par défaut", self.touches_defaut, 17))
+            b.append(Bouton((W // 2 + 20, 650, 280, 40), "Retour", lambda: self.aller("parametres"), 17))
         elif self.page == "solo":
             for n, (niv, sous) in enumerate((("facile", "il prend son temps"), ("normal", "un adversaire honnête"),
                                              ("difficile", "rapide et agressif"))):
@@ -1182,6 +1212,40 @@ class Menu:
             b.append(Bouton((cx + 80, y0 + 230, 110, 44), "Rejoindre", lambda: self.connecter(self.saisie.valeur.strip()), 16))
             b.append(Bouton((cx - 190, y0 + 300, 380, 50), "Retour", lambda: self.aller("reseau"), 18))
         self.boutons = b
+
+    # ------------------------------------------------------------ paramètres
+    def musique_suivante(self):
+        P = self.app.param
+        choix = ORDRE_MUSIQUES + [TOUR_A_TOUR]
+        P.musique = choix[(choix.index(P.musique) + 1) % len(choix)] if P.musique in choix else choix[0]
+        self.app.musique.choisir(P.musique)
+        if not self.app.musique.active:
+            self.basculer_musique()
+        P.enregistrer()
+        self.construire()
+
+    def basculer_musique(self):
+        self.app.param.musique_active = self.app.musique.basculer()
+        self.app.param.enregistrer()
+        self.construire()
+
+    def details_suivants(self):
+        P = self.app.param
+        P.details = DETAILS[(DETAILS.index(P.details) + 1) % len(DETAILS)]
+        P.enregistrer()
+        if self.app.demo is not None:
+            self.app.demo.rendu.regler_details(P.details)
+        self.construire()
+
+    def capturer(self, action):
+        self.attente_touche = action
+        self.message = "Appuyez sur la nouvelle touche (Échap : annuler)"
+        self.construire()
+
+    def touches_defaut(self):
+        self.app.param.remettre_touches()
+        self.message = "Touches remises par défaut"
+        self.construire()
 
     def heberger(self, places=1):
         try:
@@ -1208,8 +1272,25 @@ class Menu:
         self.message = f"Connexion à {adresse}…"
 
     def evenement(self, e):
+        if self.attente_touche and e.type == pygame.KEYDOWN:
+            act, self.attente_touche = self.attente_touche, None
+            if e.key == pygame.K_ESCAPE:
+                self.message = None
+            elif self.app.param.attribuer(act, e):
+                self.message = f"{dict((a, l) for a, l, _ in ACTIONS_TOUCHES)[act]} : {self.app.param.nom(act)}"
+            else:
+                self.message = "Échec : cette touche est réservée (Échap, F11, flèches)"
+            self.construire()
+            return
+        if self.attente_touche and e.type == pygame.MOUSEBUTTONDOWN:
+            self.attente_touche = None
+            self.message = None
+            self.construire()
+            return
         if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
-            if self.page == "principal":
+            if self.page == "touches":
+                self.aller("parametres")
+            elif self.page == "principal":
                 self.app.quitter()
             else:
                 self.aller("reseau" if self.page in ("heberger", "rejoindre") else "principal")
@@ -1290,12 +1371,14 @@ class Menu:
         ecran.blit(voile, (0, 0))
         flot = math.sin(self.t * 1.2) * 4
         ecran.blit(self.titre, (W // 2 - self.titre.get_width() // 2, 70 + flot))
-        texte(ecran, "Façonnez la terre. Guidez vos fidèles. Faites reculer le dieu rival.",
-              (W // 2, 200), 18, (230, 222, 200), centre=True)
+        if self.page != "touches":
+            texte(ecran, "Façonnez la terre. Guidez vos fidèles. Faites reculer le dieu rival.",
+                  (W // 2, 200), 18, (230, 222, 200), centre=True)
         sous_titres = {"solo": "Choisissez la force de votre rival", "reseau": "Deux PC sur le même réseau local",
-                       "heberger": "", "rejoindre": "Parties trouvées sur le réseau local"}
+                       "heberger": "", "rejoindre": "Parties trouvées sur le réseau local", "parametres": "Paramètres",
+                       "touches": "Cliquez une action (ou ↑ ↓ + Entrée), puis appuyez sur sa nouvelle touche"}
         if self.page in sous_titres and sous_titres[self.page]:
-            texte(ecran, sous_titres[self.page], (W // 2, 258), 17, OR, gras=True, centre=True)
+            texte(ecran, sous_titres[self.page], (W // 2, 196 if self.page == "touches" else 258), 17, OR, gras=True, centre=True)
         if self.page == "heberger":
             pts = "." * (1 + int(self.t * 2) % 3)
             panneau(ecran, pygame.Rect(W // 2 - 300, 290, 600, 180), 210)
@@ -1319,11 +1402,25 @@ class Menu:
         for b in self.boutons:
             b.dessiner(ecran)
         if self.message:
-            texte(ecran, self.message, (W // 2, H - 60), 16, ROUGE_ERREUR if self.message.startswith(("Échec", "Impossible")) else OR, centre=True)
+            texte(ecran, self.message, (W // 2, 624 if self.page == "touches" else H - 60), 16, ROUGE_ERREUR if self.message.startswith(("Échec", "Impossible")) else OR, centre=True)
         texte(ecran, "Terra Divina — logiciel libre (GNU GPL v3)", (W - 14, H - 24), 12, (140, 140, 150), droite=True)
         mus = self.app.musique
         etat = "activée" if mus.active else "coupée"
         texte(ecran, f"↑ ↓ + Entrée : choisir   ·   M : musique {etat}", (14, H - 24), 12, (160, 160, 170))
+
+
+class BoutonTouche(Bouton):
+    """Ligne de la page des touches : l'action à gauche, sa touche à droite."""
+    def __init__(self, rect, libelle, touche, action, attend=False):
+        super().__init__(rect, libelle, action, 15)
+        self.touche, self.attend = touche, attend
+
+    def dessiner(self, ecran):
+        r = self.rect
+        fond = melange(ENCRE, (60, 48, 30), max(self.survol, .8 if self.attend else 0))
+        panneau(ecran, r, 225, melange(OR_SOMBRE, OR, self.survol), 8, fond)
+        texte(ecran, self.libelle, (r.x + 12, r.y + 5), 15, melange(TEXTE, (255, 236, 170), self.survol))
+        texte(ecran, self.touche, (r.right - 12, r.y + 5), 15, OR if not self.attend else VERT, gras=True, droite=True)
 
 
 # ====================================================================== application
@@ -1346,7 +1443,8 @@ class Application:
         self.demo = None
         self.actif = True
         self.defilement_bord = not ANDROID  # défilement quand la souris touche le bord de l'écran
-        self.musique = Musique()
+        self.param = Parametres()
+        self.musique = Musique(self.param.musique_active, self.param.musique)
         self.scene = None
         self.scene = Menu(self)
 
@@ -1365,9 +1463,13 @@ class Application:
                     e = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, scancode=0, mod=0, unicode="")
                 if e.type == pygame.QUIT:
                     self.actif = False
-                elif e.type == pygame.KEYDOWN and e.key == pygame.K_m and \
-                        not (isinstance(self.scene, Menu) and self.scene.page == "rejoindre"):
+                elif e.type == pygame.KEYDOWN and self.param.est(e, "musique") and \
+                        not (isinstance(self.scene, Menu) and (self.scene.page == "rejoindre" or self.scene.attente_touche)):
                     actif = self.musique.basculer()
+                    self.param.musique_active = actif
+                    self.param.enregistrer()
+                    if isinstance(self.scene, Menu):
+                        self.scene.construire()
                     if isinstance(self.scene, Partie):
                         self.scene.dire("Musique activée" if actif else "Musique coupée", OR, 1.5)
                 else:
