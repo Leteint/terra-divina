@@ -214,14 +214,14 @@ def rejoindre(adresse, port=PORT_TCP, delai=5):
     try:
         sock = socket.create_connection((adresse, port), timeout=delai)
     except OSError as e:
-        raise ConnectionError(f"impossible de joindre {adresse} ({e.strerror or e})")
+        raise ConnectionError("impossible de joindre {a} ({e})", {"a": adresse, "e": str(e.strerror or e)})
     try:
         sock.settimeout(delai)
         _envoyer(sock, {"t": "bonjour", "jeu": SIGNATURE, "v": VERSION_PROTO})
         rep = _recevoir(sock)
     except Exception as e:
         sock.close()
-        raise ConnectionError(f"pas de réponse de {adresse} ({e})")
+        raise ConnectionError("pas de réponse de {a} ({e})", {"a": adresse, "e": str(e)})
     if rep.get("t") != "bienvenue":
         sock.close()
         raise ConnectionError(rep.get("raison", "connexion refusée"))

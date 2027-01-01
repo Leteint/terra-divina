@@ -7,9 +7,15 @@ import sys
 import pygame
 
 from .plateforme import ANDROID
+from .langues import CODES as LANGUES_CODES, langue_systeme, regler as regler_langue, tr
 
 DETAILS = ["faible", "moyen", "eleve"]
 NOMS_DETAILS = {"faible": "faible", "moyen": "moyen", "eleve": "élevé"}
+# rythme de la partie : (code, libellé, facteur)
+NAISSANCES = [("normales", "normales", 1.0), ("lentes", "lentes (×1,5)", 1.5), ("tres_lentes", "très lentes (×2)", 2.0),
+              ("rares", "rares (×3)", 3.0)]             # facteur appliqué au temps entre deux naissances
+VITESSES = [("tres_lente", "très lente (50 %)", .5), ("lente", "lente (75 %)", .75), ("normale", "normale (100 %)", 1.0),
+            ("rapide", "rapide (150 %)", 1.5)]          # vitesse de tout le jeu
 
 # (action, libellé, touche par défaut) ; "k:<code>" = touche (selon la disposition du clavier),
 # "s:<code>" = position physique (les chiffres du haut, qu'on soit en AZERTY ou en QWERTY)
@@ -20,7 +26,6 @@ ACTIONS = [
     ("droite", "Curseur à droite", f"k:{pygame.K_d}"),
     ("elever", "Élever la terre", f"k:{pygame.K_e}"),
     ("abaisser", "Abaisser la terre", f"k:{pygame.K_a}"),
-    ("aplanir", "Aplanir autour", f"k:{pygame.K_r}"),
     ("lancer", "Lancer le pouvoir choisi", f"k:{pygame.K_RETURN}"),
     ("maison", "Habitation suivante", f"k:{pygame.K_TAB}"),
     ("p0", "Pouvoir : modeler", f"s:{pygame.KSCAN_1}"),
@@ -65,7 +70,11 @@ class Parametres:
         self.musique_active = True
         self.details = "faible" if ANDROID else "moyen"
         self.touches = dict(DEFAUTS_TOUCHES)
+        self.langue = langue_systeme()       # la langue de l'appareil, si le jeu la connaît
+        self.naissances = "normales"
+        self.vitesse = "normale"
         self.charger()
+        regler_langue(self.langue)
 
     def charger(self):
         try:
@@ -78,6 +87,12 @@ class Parametres:
         self.musique_active = bool(d.get("musique_active", True))
         if d.get("details") in DETAILS:
             self.details = d["details"]
+        if d.get("langue") in LANGUES_CODES:
+            self.langue = d["langue"]
+        if d.get("naissances") in [c for c, _, _ in NAISSANCES]:
+            self.naissances = d["naissances"]
+        if d.get("vitesse") in [c for c, _, _ in VITESSES]:
+            self.vitesse = d["vitesse"]
         for a, v in (d.get("touches") or {}).items():
             if a in DEFAUTS_TOUCHES and isinstance(v, str) and v[:2] in ("k:", "s:") and v[2:].isdigit():
                 self.touches[a] = v
@@ -87,7 +102,8 @@ class Parametres:
             os.makedirs(os.path.dirname(self.chemin), exist_ok=True)
             with open(self.chemin, "w", encoding="utf-8") as f:
                 json.dump({"musique": self.musique, "musique_active": self.musique_active,
-                           "details": self.details, "touches": self.touches}, f, ensure_ascii=False, indent=1)
+                           "details": self.details, "langue": self.langue,
+                           "naissances": self.naissances, "vitesse": self.vitesse, "touches": self.touches}, f, ensure_ascii=False, indent=1)
         except OSError:
             pass                    # pas de disque inscriptible : les réglages valent pour cette séance
 
@@ -132,14 +148,41 @@ class Parametres:
         t = self.touches.get(action, "")
         if t.startswith("s:"):
             chiffres = {pygame.KSCAN_1 + k: str(k + 1) for k in range(9)}
-            return chiffres.get(int(t[2:]), f"touche {t[2:]}")
+            return chiffres.get(int(t[2:]), tr("touche {n}", n=t[2:]))
         try:
             n = pygame.key.name(int(t[2:]))
         except (ValueError, pygame.error):
             return "?"
         if n[:1] == "f" and n[1:].isdigit():
             return n.upper()
-        return NOMS_TOUCHES.get(n, n.upper() if len(n) == 1 else n) or "?"
+        return tr(NOMS_TOUCHES.get(n, n.upper() if len(n) == 1 else n)) or "?"
+
+    @staticmethod
+    def _choix(liste, code):
+        return next((x for x in liste if x[0] == code), liste[0])
+
+    def facteur_naissances(self):
+        return self._choix(NAISSANCES, self.naissances)[2]
+
+    def facteur_vitesse(self):
+        return self._choix(VITESSES, self.vitesse)[2]
+
+    def nom_naissances(self):
+        return self._choix(NAISSANCES, self.naissances)[1]
+
+    def nom_vitesse(self):
+        return self._choix(VITESSES, self.vitesse)[1]
+
+    def suivant(self, quoi):
+        liste = NAISSANCES if quoi == "naissances" else VITESSES
+        codes = [c for c, _, _ in liste]
+        setattr(self, quoi, codes[(codes.index(getattr(self, quoi)) + 1) % len(codes)])
+        self.enregistrer()
+
+    def changer_langue(self, code):
+        self.langue = code if code in LANGUES_CODES else "fr"
+        regler_langue(self.langue)
+        self.enregistrer()
 
     def remettre_touches(self):
         self.touches = dict(DEFAUTS_TOUCHES)

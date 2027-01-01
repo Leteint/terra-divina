@@ -5,6 +5,7 @@ import pygame
 
 from .regles import CAMPS, POUVOIRS, clamp
 from .rendu import police, teinte, melange
+from .langues import tr
 
 OR = (232, 196, 108)
 OR_SOMBRE = (150, 116, 52)
@@ -34,6 +35,7 @@ def panneau(ecran, rect, alpha=200, bord=OR_SOMBRE, rayon=10, fond=ENCRE):
 
 
 def texte(ecran, txt, pos, taille=16, col=TEXTE, gras=False, serif=False, centre=False, ombre=True, droite=False):
+    txt = tr(txt)                                   # texte français -> langue choisie
     cle = (txt, taille, col, gras, serif, ombre)
     img = _cache_textes.get(cle)
     if img is None:
@@ -55,8 +57,13 @@ def texte(ecran, txt, pos, taille=16, col=TEXTE, gras=False, serif=False, centre
     return img.get_rect(topleft=(x, y))
 
 
+def texte_largeur(txt, taille=16, gras=False):
+    return police(taille, gras).size(tr(txt))[0]
+
+
 def titre_dore(txt, taille):
     """Texte en dégradé doré avec contour sombre (titres)."""
+    txt = tr(txt)
     p = police(taille, serif=True)
     masque = p.render(txt, True, (255, 255, 255))
     w, h = masque.get_size()

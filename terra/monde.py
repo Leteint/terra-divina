@@ -2,6 +2,7 @@
 import math
 import random
 
+from .langues import msg
 from .regles import (N, MAXH, COUT_CASE, FOI_DEPART, FOI_PAR_HABITANT, CROISSANCE,
                      VITESSE_FIDELE, USURE_DEHORS, USURE_EAU, SEUIL_REFUGE, RAYON_REFUGE, MAX_FIDELES, NIVEAUX, POUVOIRS, SEISME, APPEL,
                      MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, FORCE_NIVEAU, CROISSANCE_NIVEAU, DUREE_ARMAGEDDON, ACCEL_ARMAGEDDON, COTE_EMPRISE, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
@@ -89,6 +90,7 @@ class Monde:
         self.t_rencontre = 0.0
         self.armageddon = False                 # bataille finale en cours
         self.t_armageddon = 0.0                 # depuis combien de temps
+        self.lenteur = 1.0                      # facteur des délais de naissance (réglage du joueur)
         self.champ = None                       # distance (en cases) de chaque case au centre de l'arène
         self.t_champ = 0.0
         self.fideles = []
@@ -272,38 +274,11 @@ class Monde:
             return "Impossible ici"
         cout = len(plan) * COUT_CASE
         if self.foi[camp] < cout:
-            return f"Pas assez de foi ({cout:.0f} nécessaires)"
+            return msg("Pas assez de foi ({cout} nécessaires)", cout=round(cout))
         self.foi[camp] -= cout
         self.appliquer(plan)
         self.verifier_habitations(self.zone_plan(plan))
         return None
-
-    def aplanir(self, camp, i, j):
-        """Rapproche d'un cran les 8 sommets voisins de l'altitude du sommet visé (prix normal par sommet)."""
-        if self.gagnant is not None:
-            return "La partie est finie"
-        if self.armageddon:
-            return "L'Armageddon a commencé : plus aucun pouvoir"
-        if not (0 < i < N and 0 < j < N):
-            return "Impossible ici"
-        if not self.peut_agir(camp, i, j):
-            return "Hors de votre territoire"
-        cible = self.h[i][j]
-        fait, erreur = 0, None
-        for a in range(i - 1, i + 2):
-            for b in range(j - 1, j + 2):
-                if (a, b) == (i, j) or not (0 < a < N and 0 < b < N) or self.h[a][b] == cible:
-                    continue
-                if not self.peut_agir(camp, a, b):
-                    continue
-                err = self.agir(camp, a, b, 1 if self.h[a][b] < cible else -1)
-                if err:
-                    erreur = erreur or err
-                else:
-                    fait += 1
-        if fait:
-            return None
-        return erreur or "Déjà plat ici"
 
     def payer(self, camp, pouvoir):
         """Renvoie un message d'erreur, ou None après avoir prélevé le coût du pouvoir."""
@@ -313,7 +288,7 @@ class Monde:
         if self.armageddon:
             return "L'Armageddon a commencé : plus aucun pouvoir"
         if self.foi[camp] < cout:
-            return f"Pas assez de foi ({cout} nécessaires)"
+            return msg("Pas assez de foi ({cout} nécessaires)", cout=round(cout))
         self.foi[camp] -= cout
         self.noter(camp, pouvoir)
         return None
@@ -430,7 +405,7 @@ class Monde:
         ch.mode, ch.cible, ch.assaut, ch.chemin, ch.pause = "chevalier", None, None, None, .5
         self.noter(camp, "charge")
         self.effets.append(("prise", ch.x, ch.y, camp))
-        self.evenements.append((camp, f"Le chevalier de force {ch.pop} part au combat !"))
+        self.evenements.append((camp, msg("Le chevalier de force {f} part au combat !", f=ch.pop)))
         self.annoncer_autres(camp, "Un chevalier ennemi est en marche !")
 
     def deluge(self, camp, i=0, j=0):
@@ -540,7 +515,7 @@ class Monde:
         if self.armageddon:
             return "L'Armageddon a commencé : plus aucun pouvoir"
         if self.foi[camp] < cout:
-            return f"Pas assez de foi ({cout} nécessaires)"
+            return msg("Pas assez de foi ({cout} nécessaires)", cout=round(cout))
         if not (0 < i < N and 0 < j < N):
             return "Impossible ici"
         self.foi[camp] -= cout
@@ -572,7 +547,7 @@ class Monde:
         if self.eau(i, j):
             return "Plantez le drapeau sur la terre ferme"
         if self.foi[camp] < cout:
-            return f"Pas assez de foi ({cout} nécessaires)"
+            return msg("Pas assez de foi ({cout} nécessaires)", cout=round(cout))
         self.foi[camp] -= cout
         self.noter(camp, APPEL)
         self.ralliement[camp] = [i + .5, j + .5, DUREE_APPEL]
@@ -1253,7 +1228,7 @@ class Monde:
         for (i, j), hab in list(self.habitations.items()):
             cap = NIVEAUX[hab.niveau][2]
             hab.t += dt
-            delai = CROISSANCE_NIVEAU[hab.niveau]
+            delai = CROISSANCE_NIVEAU[hab.niveau] * self.lenteur
             if hab.t >= delai:
                 hab.t -= delai
                 if hab.pop < cap:

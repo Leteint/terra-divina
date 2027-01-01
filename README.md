@@ -13,7 +13,8 @@ Un « god game » original, en Python. Vous êtes un dieu : vous modelez la terr
 - **Cinq rangs de fidèles**, selon leur force : vagabond, paysan, milicien, chevalier, prince. Survolez-les pour voir leur jauge de force. Deux ennemis qui se croisent se battent en duel, coup après coup.
 - **Cinq niveaux d'habitations**, de la tente au château : plus la terrasse plate est grande, plus la maison grandit.
 - **Huit pouvoirs**, chacun à prix fixe en foi : modeler la terre, séisme, appel aux armes, marécage, montagne, chevalier, déluge et Armageddon.
-- **Jouable entièrement au clavier** (curseur, élever, abaisser, aplanir) ou à la souris.
+- **Jouable entièrement au clavier** (curseur, élever, abaisser) ou à la souris.
+- **Cinq langues** : français, anglais, espagnol, allemand, russe (celle de l'appareil par défaut), et une **documentation** illustrée dans le jeu (menu principal → Documentation).
 - **Réseau local** : un PC héberge, l'autre trouve la partie tout seul.
 - **Musique composée à la volée** : nappes et harpe en ré mineur, mélodie improvisée à chaque partie.
 - Graphismes isométriques entièrement dessinés par le code : relief éclairé, mer animée, forêts, effets, zoom de 60 % à 300 %.
@@ -62,8 +63,8 @@ Si un joueur quitte la partie, l'ordinateur prend sa place.
 
 | Action | Touches |
 |---|---|
-| Jouer au clavier (sans souris) | flèches ou ZQSD : déplacer le curseur (Maj : plus vite) · E élever · A abaisser · R aplanir autour du curseur (maintenir pour répéter) · Tab : sauter d'une de vos habitations à l'autre · Entrée : lancer le pouvoir choisi |
-| Jouer au doigt (téléphone) | toucher bref : l'outil choisi en bas · Élever maintenu (un anneau se remplit) : retire de la terre, en continu · Abaisser / Aplanir maintenus : se répètent · glisser : déplacer la vue · deux doigts : zoom |
+| Jouer au clavier (sans souris) | flèches ou ZQSD : déplacer le curseur (Maj : plus vite) · E élever · A abaisser (maintenir pour répéter) · Tab : sauter d'une de vos habitations à l'autre · Entrée : lancer le pouvoir choisi |
+| Jouer au doigt (téléphone) | toucher bref : l'outil choisi en bas · Élever maintenu (un anneau se remplit) : retire de la terre, en continu · Abaisser maintenu : se répète · glisser : déplacer la vue · deux doigts : zoom |
 | Jouer à la souris | clic gauche élever / clic droit abaisser (maintenir pour répéter) ; souris au bord de l'écran pour déplacer la vue ; clic sur la mini-carte |
 | Pouvoirs | touches 1 à 8, ou clic sur les boutons en bas (voir la liste ci-dessous) |
 | Zoom | molette (centrée sur la souris), + / −, Origine = 100 % |
@@ -74,7 +75,7 @@ Les touches du clavier se changent une à une dans **Paramètres → Touches du 
 
 **Rétrospective** : en fin de partie, l'écran de victoire ou de défaite trace la force de chaque peuple au fil du temps (et, en pointillés, son nombre de demeures), avec, sous les courbes, les sorts lancés par chacun, les demeures prises toutes les 20 s et les départs à l'attaque du chevalier, puis un bilan chiffré. En réseau, l'hôte l'envoie aux joueurs.
 
-**Paramètres** (menu principal) : le morceau de musique, la musique oui / non, le niveau de détail graphique et les touches. Les réglages sont gardés d'une partie à l'autre (`~/.config/terra-divina/parametres.json` sous Linux, `%APPDATA%\TerraDivina` sous Windows, stockage de l'application sur Android).
+**Paramètres** (menu principal) : la langue, le morceau de musique, la musique oui / non, le niveau de détail graphique, le **rythme de la partie** (naissances normales, lentes ×1,5, très lentes ×2 ou rares ×3 ; vitesse de tout le jeu de 50 % à 150 % ; en réseau, ce sont les réglages de celui qui héberge qui comptent) et les touches. Les réglages sont gardés d'une partie à l'autre (`~/.config/terra-divina/parametres.json` sous Linux, `%APPDATA%\TerraDivina` sous Windows, stockage de l'application sur Android).
 
 - **Musique** : composée par le jeu lui-même, aucun fichier audio, mélodie improvisée à chaque fois. Quatre morceaux : *L'île* (ré mineur), *L'aube* (sol majeur, plus vive), *La guerre des dieux* (la mineur, avec tambours), *La nuit sacrée* (mi dorien, lente) ; ou *Tous, tour à tour* (un nouveau morceau toutes les trois minutes environ).
 - **Détails graphiques** : *faible* (le plus rapide, par défaut sur téléphone) ; *moyen* (par défaut sur PC : relief mieux éclairé, textures d'herbe, de sable, de roche et de neige, écume sur les rivages, ombres au sol, fumée des cheminées, reflets plus nombreux) ; *élevé* (en plus : creux et crêtes modelés, touffes d'herbe et fleurs, poussière sous les pas, vols d'oiseaux, lumière d'ambiance).

@@ -132,12 +132,6 @@ def test_sans_ecran(dossier):
     h0, foi0 = p.monde.h[i][j], p.monde.foi[0]
     touche(pygame.K_e)
     print(f"clavier : curseur {depart} -> {p.kc}, E : altitude {h0} -> {p.monde.h[i][j]}, foi {foi0:.0f} -> {p.monde.foi[0]:.0f}")
-    p.monde.h[i + 1][j] = max(0, p.monde.h[i][j] - 1)
-    p.monde.foi[0] = 80
-    touche(pygame.K_r)
-    voisins = [p.monde.h[a][b] for a in range(i - 1, i + 2) for b in range(j - 1, j + 2)]
-    hors = sum(not p.monde.peut_agir(0, a, b) for a in range(i - 1, i + 2) for b in range(j - 1, j + 2))
-    print(f"R (aplanir) autour de {p.kc} : altitudes {voisins} ({hors} sommets hors territoire)")
     touche(pygame.K_TAB)
     print("Tab : curseur sur", p.kc, "habitation" if (p.kc in p.monde.habitations) else "?")
     touche(pygame.K_n)

@@ -16,13 +16,15 @@ from .parametres import Parametres, ACTIONS as ACTIONS_TOUCHES, DETAILS, NOMS_DE
 from .plateforme import ANDROID, nom_appareil, autoriser_diffusion
 from . import reseau
 from .rendu import Rendu, iso, inverse_iso, MER_PROFONDE, teinte, melange, sprite_habitation, rang_force, RANGS
+from .langues import tr, tr_msg, msg, NOM_LANGUE, CODES as LANGUES_CODES
+from .documentation import pages_documentation, dessiner_page
 from .interface import (panneau, texte, titre_dore, icone_flamme, icone_peuple, icone_maison, icone_pouvoir,
-                        Bouton, Saisie, OR, OR_SOMBRE, TEXTE, GRIS, ENCRE)
+                        Bouton, Saisie, OR, OR_SOMBRE, TEXTE, GRIS, ENCRE, texte_largeur)
 
 ROUGE_ERREUR = (255, 120, 100)
 VERT = (150, 230, 140)
 DESCRIPTIONS = [
-    "Clic gauche ou E : élever · clic droit ou A : abaisser · R : aplanir autour",
+    "Clic gauche ou E : élever · clic droit ou A : abaisser",
     "Clic ou Entrée : la terre tremble autour du point visé (détruit les habitations)",
     "Clic ou Entrée : plantez le drapeau — vos fidèles s'y rassemblent et attaquent",
     "Clic : un marécage sur la zone visée, même chez l'ennemi (il engloutit les fidèles)",
@@ -34,7 +36,7 @@ DESCRIPTIONS = [
 ACTIONS = {SEISME: "seisme", APPEL: "appel", MARAIS: "marais", MONTAGNE: "montagne",
            CHEVALIER: "chevalier", DELUGE: "deluge", ARMAGEDDON: "armageddon"}   # pouvoir -> nom de l'action (aussi sur le réseau)
 OUTILS_TACTILES = [  # (nom, outil, sens) : barre d'outils du téléphone
-    ("Élever", MODELER, 1), ("Abaisser", MODELER, -1), ("Aplanir", MODELER, 0),
+    ("Élever", MODELER, 1), ("Abaisser", MODELER, -1),
     ("Séisme", SEISME, 0), ("Appel", APPEL, 0), ("Marécage", MARAIS, 0), ("Montagne", MONTAGNE, 0),
     ("Chevalier", CHEVALIER, 0), ("Déluge", DELUGE, 0), ("Armageddon", ARMAGEDDON, 0),
 ]
@@ -163,6 +165,8 @@ class Partie:
         else:
             self.monde = Monde(camps=1 if self.mode == "bac" else self.peuples, influence=self.mode != "bac",
                                equipes=self.equipes and self.mode != "bac")
+            self.monde.lenteur = self.app.param.facteur_naissances()
+        self.vitesse = self.app.param.facteur_vitesse() if self.mode != "demo" else 1.0
         self.ias = []
         if self.mode == "solo":
             self.ias = [IA(self.monde, c, self.niveau_ia) for c in range(1, self.peuples)]
@@ -187,10 +191,11 @@ class Partie:
             if self.monde.en_equipes:
                 self.dire("Deux contre deux : bleus et verts contre rouges et jaunes", OR, 9)
             elif n > 2:
-                self.dire(f"{n} peuples, chacun sur son île : le dernier en vie l'emporte", OR, 9)
+                self.dire(msg("{n} peuples, chacun sur son île : le dernier en vie l'emporte", n=n), OR, 9)
             self.dire("Élevez la terre dans la mer pour jeter un pont vers l'ennemi", OR, 9)
 
     def dire(self, txt, col=OR, duree=3.5):
+        txt = tr_msg(txt)                   # texte français ou [modèle, valeurs] -> langue choisie
         self.messages = [m for m in self.messages if m[0] != txt][-3:]
         self.messages.append([txt, col, duree])
 
@@ -203,8 +208,6 @@ class Partie:
             return m.seisme(camp, i, j)
         if typ == "appel":
             return m.appel(camp, i, j)
-        if typ == "aplanir":
-            return m.aplanir(camp, i, j)
         if typ in ("marais", "montagne", "chevalier", "deluge", "armageddon"):
             return {"marais": m.marecage, "montagne": m.montagne, "chevalier": m.chevalier,
                     "deluge": m.deluge, "armageddon": m.armageddon_}[typ](camp, i, j)
@@ -330,7 +333,7 @@ class Partie:
                 self.deplacer_curseur(appuyee=sens)
                 self.t_dep = .28
                 return
-            act = next((a for a in ("elever", "abaisser", "aplanir", "lancer") if P.est(e, a)), None)
+            act = next((a for a in ("elever", "abaisser", "lancer") if P.est(e, a)), None)
             if act is None and k in (pygame.K_KP_ENTER, pygame.K_BACKSPACE):
                 act = "lancer" if k == pygame.K_KP_ENTER else "abaisser"
             if act:
@@ -364,7 +367,7 @@ class Partie:
                     self.dire("Nouvelle île !")
                 else:
                     self.t_n = self.t
-                    self.dire(f"Encore {P.nom('nouvelle')} : nouvelle île", OR, 2.5)
+                    self.dire(msg("Encore {t} : nouvelle île", t=P.nom("nouvelle")), OR, 2.5)
             elif P.est(e, "aide"):
                 self.aide = not self.aide
                 self.t_aide = 1e9
@@ -488,17 +491,14 @@ class Partie:
         self.kc = s
         nom, outil, sens = OUTILS_TACTILES[self.outil_t]
         if outil == MODELER:
-            if sens:
-                self.executer("agir", s[0], s[1], sens)
-            else:
-                self.executer("aplanir", s[0], s[1])
+            self.executer("agir", s[0], s[1], sens)
         else:
             self.executer(ACTIONS[outil], s[0], s[1])
             self.outil_t, self.outil = 0, MODELER
 
     def tactile_maj(self, dt):
         """Doigt posé sans bouger : Élever -> au bout d'un moment on retire de la terre (et on continue) ;
-        Abaisser et Aplanir se répètent."""
+        Abaisser se répète."""
         if len(self.doigts) != 1:
             return
         v = next(iter(self.doigts.values()))
@@ -511,10 +511,7 @@ class Partie:
             sens = OUTILS_TACTILES[self.outil_t][2]
             if s is not None and not (self.perdu or self.attente_etat):
                 self.kc = s
-                if sens:
-                    self.executer("agir", s[0], s[1], -1)   # Élever ou Abaisser maintenus : on retire
-                else:
-                    self.executer("aplanir", s[0], s[1])
+                self.executer("agir", s[0], s[1], -1)   # Élever ou Abaisser maintenus : on retire
             self.t_tenu = .3
 
     def anneau_appui(self, ecran):
@@ -568,7 +565,7 @@ class Partie:
         self.kc = (int(clamp(i + di * pas, 1, N - 1)), int(clamp(j + dj * pas, 1, N - 1)))
 
     def action_clavier(self, act):
-        """act : "elever", "abaisser", "aplanir" ou "lancer" (le pouvoir choisi)."""
+        """act : "elever", "abaisser" ou "lancer" (le pouvoir choisi)."""
         if self.monde.gagnant is not None:
             if act == "lancer" and self.t_fin > 1 and self.mode != "client":
                 self.nouvelle_partie()
@@ -581,9 +578,6 @@ class Partie:
                 self.outil = MODELER
             else:
                 self.executer("agir", i, j, -1)
-        elif act == "aplanir":
-            self.outil = MODELER
-            self.executer("aplanir", i, j)
         elif act == "elever" or self.outil == MODELER:
             self.outil = MODELER
             self.executer("agir", i, j, 1)
@@ -610,7 +604,7 @@ class Partie:
             if self.t_dep <= 0:
                 self.deplacer_curseur()
                 self.t_dep = .065
-        for act in ("elever", "abaisser", "aplanir"):
+        for act in ("elever", "abaisser"):
             if self.app.param.tenue(act, k):
                 self.t_act -= dt
                 if self.t_act <= 0:
@@ -689,11 +683,11 @@ class Partie:
         if not self.liens:
             return
         for camp, c in list(self.liens):
-            for msg in c.recus():
-                t = msg.get("t")
-                if t in ("agir", "aplanir") or t in ACTIONS.values():
+            for paquet in c.recus():
+                t = paquet.get("t")
+                if t == "agir" or t in ACTIONS.values():
                     try:
-                        i, j, d = int(msg.get("i", -1)), int(msg.get("j", -1)), int(msg.get("d", 0))
+                        i, j, d = int(paquet.get("i", -1)), int(paquet.get("j", -1)), int(paquet.get("d", 0))
                     except (TypeError, ValueError):
                         continue
                     if 0 <= i <= N and 0 <= j <= N and camp not in self.monde.elimines:
@@ -705,8 +699,7 @@ class Partie:
             if not c.vivante:               # un joueur est parti : l'ordinateur prend sa place
                 self.liens.remove((camp, c))
                 self.ias.append(IA(self.monde, camp, "normal"))
-                nom = CAMPS[camp][0].lower()
-                self.dire(f"Le joueur {nom} est parti : l'ordinateur prend sa place", ROUGE_ERREUR, 6)
+                self.dire(msg("Le joueur des {p} est parti : l'ordinateur prend sa place", p=NOMS_PEUPLES[camp]), ROUGE_ERREUR, 6)
                 if self.mode == "hote" and not self.liens:
                     self.mode = "solo"
                     self.connexion = None
@@ -730,12 +723,14 @@ class Partie:
 
     def reseau_client(self, dt):
         c = self.connexion
-        for msg in c.recus():
-            t = msg.get("t")
+        for paquet in c.recus():
+            t = paquet.get("t")
             if t == "etat":
-                self.recevoir_etat(msg)
+                self.recevoir_etat(paquet)
             elif t == "msg":
-                self.dire(str(msg.get("texte", ""))[:80], ROUGE_ERREUR, 2)
+                x = paquet.get("texte", "")
+                ok = isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and isinstance(x[1], dict)
+                self.dire(x if ok else str(x)[:80], ROUGE_ERREUR, 2)
         if not c.vivante and not self.perdu:
             self.perdu = True
             self.dire("Connexion perdue avec l'hôte — Échap pour revenir au menu", ROUGE_ERREUR, 1e9)
@@ -766,7 +761,8 @@ class Partie:
                 pass
         self.rendu.ajouter_effets(m, eff)
         for camp, txt in d.get("evt", []):
-            self.annoncer(camp, str(txt)[:80])
+            self.annoncer(camp, txt if isinstance(txt, list) and len(txt) == 2 and isinstance(txt[0], str)
+                          and isinstance(txt[1], dict) else str(txt)[:80])
         if self.attente_etat:
             self.attente_etat = False
             fx, fy = m.departs[min(self.camp, len(m.departs) - 1)]
@@ -781,7 +777,8 @@ class Partie:
 
     def annoncer(self, camp, txt):
         if camp in (-1, self.camp) and self.mode != "demo":
-            mauvais = any(mot in txt for mot in ("perdu", "frappe", "disparu"))
+            fr = txt[0] if isinstance(txt, list) else str(txt)
+            mauvais = any(mot in fr for mot in ("perdu", "frappe", "disparu"))
             self.dire(txt, ROUGE_ERREUR if mauvais else OR)
 
     # ------------------------------------------------------------ mise à jour
@@ -811,9 +808,10 @@ class Partie:
             self.reseau_client(dt)
         else:
             if not self.pause:
+                dt_jeu = dt * self.vitesse          # vitesse globale choisie dans les paramètres
                 for ia in self.ias:
-                    ia.maj(dt)
-                self.monde.maj(dt)
+                    ia.maj(dt_jeu)
+                self.monde.maj(dt_jeu)
             eff, evt = self.monde.vider()
             self.rendu.ajouter_effets(self.monde, eff)
             for camp, txt in evt:
@@ -895,13 +893,18 @@ class Partie:
         pygame.draw.circle(ecran, CAMPS[c][2], (34, 32), 15)
         pygame.draw.circle(ecran, coul, (34, 32), 12)
         pygame.draw.circle(ecran, OR, (34, 32), 15, 2)
-        nom = "Bac à sable" if not duel else f"Dieu {CAMPS[c][0].lower()}"
+        nom = "Bac à sable" if not duel else tr("Dieu des {p}", p=tr(NOMS_PEUPLES[c]))
         texte(ecran, nom, (56, 14), 15, TEXTE, gras=True)
         rivaux = m.ncamps - 1
-        texte(ecran, {"solo": f"contre l'ordinateur ({self.niveau_ia})" if rivaux <= 1 else f"contre {rivaux} ordinateurs ({self.niveau_ia})",
-                      "hote": "réseau local (hôte)",
-                      "client": "réseau local", "bac": "aucun adversaire",
-                      "serveur": "serveur : ce PC regarde la partie"}.get(self.mode, ""), (56, 33), 12, GRIS)
+        sous = {"solo": tr("contre l'ordinateur ({niv})", niv=tr(self.niveau_ia)) if rivaux <= 1 else
+                tr("contre {n} ordinateurs ({niv})", n=rivaux, niv=tr(self.niveau_ia)),
+                "hote": "réseau local (hôte)",
+                "client": "réseau local", "bac": "aucun adversaire",
+                "serveur": "serveur : ce PC regarde la partie"}.get(self.mode, "")
+        taille = 12
+        while taille > 9 and texte_largeur(sous, taille) > 178:     # certaines langues sont plus longues
+            taille -= 1
+        texte(ecran, sous, (56, 33 + (12 - taille)), taille, GRIS)
         x = 250
         icone_flamme(ecran, x, 30, 1.2, self.t)
         texte(ecran, f"{m.foi[c]:.0f}", (x + 14, 13), 20, (255, 226, 150), gras=True)
@@ -920,7 +923,7 @@ class Partie:
         x = 515
         icone_maison(ecran, x, 32, CAMPS[c][3])
         texte(ecran, f"{nh}", (x + 13, 14), 18, TEXTE, gras=True)
-        texte(ecran, f"{nf} en route", (x + 13, 35), 11, GRIS)
+        texte(ecran, tr("{n} en route", n=nf), (x + 13, 35), 11, GRIS)
         if duel:                            # part de force de chaque peuple
             ordre = sorted(range(m.ncamps), key=lambda k: (m.equipe[k], k))    # en équipes : alliés côte à côte
             forces = [m.stats(k)[0] for k in range(m.ncamps)]
@@ -948,10 +951,10 @@ class Partie:
                 texte(ecran, "Rouge", (r.right + 8, r.y), 12, CAMPS[1][1], gras=True)
         mm, ss = divmod(int(m.temps), 60)
         texte(ecran, f"{mm:02d}:{ss:02d}", (W - 22, 13), 16, TEXTE, gras=True, droite=True)
-        texte(ecran, f"zoom {self.cam.zoom * 100:.0f} %", (W - 22, 34), 12, GRIS, droite=True)
+        texte(ecran, tr("zoom {z} %", z=f"{self.cam.zoom * 100:.0f}"), (W - 22, 34), 12, GRIS, droite=True)
         if m.armageddon and m.gagnant is None:
             reste = max(0, int(DUREE_ARMAGEDDON - m.t_armageddon))
-            texte(ecran, f"Bataille finale : encore {reste} s, puis le plus fort l'emporte",
+            texte(ecran, tr("Bataille finale : encore {n} s, puis le plus fort l'emporte", n=reste),
                   (W // 2, 64), 15, (255, 120, 100), gras=True, centre=True)
         # ---- pouvoirs
         souris = pygame.mouse.get_pos() if not self.app.tactile else (-99, -99)
@@ -969,10 +972,10 @@ class Partie:
                 pygame.draw.rect(ecran, OR, r.inflate(4, 4), 2, border_radius=12)
             icone_pouvoir(ecran, k, (r.centerx, r.centery - 4), dispo)
             texte(ecran, touche, (r.x + 6, r.y + 3), 12, OR, gras=True)
-            texte(ecran, "1/sommet" if k == 0 else f"attaque {int(ras[2])} s" if ras else str(cout), (r.centerx, r.bottom - 17), 11,
+            texte(ecran, "1/sommet" if k == 0 else tr("attaque {n} s", n=int(ras[2])) if ras else str(cout), (r.centerx, r.bottom - 17), 11,
                   (255, 226, 150) if dispo else GRIS, centre=True)
             if r.collidepoint(souris):
-                panneau(ecran, pygame.Rect(14, H - 132, 520, 38), 220)
+                panneau(ecran, pygame.Rect(14, H - 132, max(520, texte_largeur(DESCRIPTIONS[k], 12) + 24), 38), 220)
                 texte(ecran, nom_p, (24, H - 128), 14, OR, gras=True)
                 texte(ecran, DESCRIPTIONS[k], (24, H - 112), 12, TEXTE)
         # ---- mini-carte
@@ -993,9 +996,9 @@ class Partie:
         if f is not None:
             nom = RANGS[rang_force(f.pop)]
             etat = " · au combat !" if f.duel is not None else ""
-            txt = f"{nom} {['bleu', 'rouge'][f.camp]} · force {f.pop}{etat}"
+            txt = tr("{t}{e}", t=tr("{nom} ({p}) · force {f}", nom=tr(nom), p=tr(NOMS_PEUPLES[f.camp]), f=f.pop), e=tr(etat))
             sx, sy = self.ecran_de(f.x, f.y)
-            largeur = 18 + len(txt) * 7
+            largeur = 18 + texte_largeur(txt, 13)
             bx = clamp(sx + 16, 0, W - largeur)
             by = clamp(sy + 10, 70, H - 120)
             panneau(ecran, pygame.Rect(bx, by, largeur, 26), 225)
@@ -1014,9 +1017,10 @@ class Partie:
         if hab is not None:
             if True:
                 nomh = NIVEAUX[hab.niveau][0]
-                txt = (f"{nomh} {['bleu', 'rouge'][hab.camp]}{'e' if hab.niveau < 3 else ''} · "
-                       f"{hab.pop}/{NIVEAUX[hab.niveau][2]} habitants de force {FORCE_NIVEAU[hab.niveau]} · force {hab.force()}")
-                largeur = 18 + len(txt) * 7
+                txt = tr("{nom} ({p}) · {pop}/{cap} habitants de force {fh} · force {f}", nom=tr(nomh),
+                         p=tr(NOMS_PEUPLES[hab.camp]), pop=hab.pop, cap=NIVEAUX[hab.niveau][2],
+                         fh=FORCE_NIVEAU[hab.niveau], f=hab.force())
+                largeur = 18 + texte_largeur(txt, 13)
                 bx = clamp(souris[0] + 16, 0, W - largeur)
                 panneau(ecran, pygame.Rect(bx, souris[1] + 18, largeur, 26), 225)
                 texte(ecran, txt, (bx + 9, souris[1] + 23), 13, TEXTE)
@@ -1040,8 +1044,8 @@ class Partie:
         if self.attente_etat:
             texte(ecran, "Connexion à l'hôte…", (W // 2, H // 2), 28, OR, serif=True, centre=True)
         if c in m.elimines and m.gagnant is None:
-            texte(ecran, "Votre peuple a disparu — " + ("votre allié se bat encore" if m.allies(c) else "vous regardez la suite")
-                  + "   ·   Échap : menu", (W // 2, H - 122), 18,
+            texte(ecran, "Votre peuple a disparu — votre allié se bat encore   ·   Échap : menu" if m.allies(c) else
+                  "Votre peuple a disparu — vous regardez la suite   ·   Échap : menu", (W // 2, H - 122), 18,
                   ROUGE_ERREUR, gras=True, centre=True)
         if m.gagnant is not None:
             self.ecran_fin(ecran)
@@ -1077,8 +1081,9 @@ class Partie:
                 pygame.draw.line(ecran, col, (cx - 16, cy - 6), (cx + 16, cy - 6), 3)
                 pygame.draw.polygon(ecran, col, [(cx - 18, cy - 6), (cx - 12, cy - 11), (cx - 12, cy - 1)])
                 pygame.draw.polygon(ecran, col, [(cx + 18, cy - 6), (cx + 12, cy - 11), (cx + 12, cy - 1)])
-            texte(ecran, nom, (r.centerx, r.bottom - 34), 14 if len(nom) <= 9 else 12, col, gras=True, centre=True)
-            texte(ecran, f"attaque {int(ras[2])} s" if ras else str(cout) if cout else "", (r.centerx, r.bottom - 17), 12, col, centre=True)
+            nom = tr(nom)
+            texte(ecran, nom, (r.centerx, r.bottom - 34), 14 if len(nom) <= 9 else 12 if len(nom) <= 11 else 10, col, gras=True, centre=True)
+            texte(ecran, tr("attaque {n} s", n=int(ras[2])) if ras else str(cout) if cout else "", (r.centerx, r.bottom - 17), 12, col, centre=True)
         r = self.rect_menu()
         panneau(ecran, r, 220, OR_SOMBRE, 12)
         if self.mode == "client":
@@ -1092,28 +1097,30 @@ class Partie:
             lignes = [
                 ("Toucher", "applique l’outil choisi en bas (Élever maintenu : retire de la terre)"),
                 ("Glisser", "déplace la vue · deux doigts : zoom"),
-                ("Outils", "élever, abaisser, aplanir, puis les 7 sorts"),
+                ("Outils", "élever, abaisser, puis les 7 sorts"),
                 ("But", "aplanissez : vos fidèles bâtissent plus grand"),
                 ("", "élevez la terre dans la mer pour atteindre l'ennemi"),
                 ("", "faites disparaître le peuple adverse pour gagner"),
                 ("", "cette aide disparaît toute seule"),
             ]
-            r = pygame.Rect(W - 520, 122, 508, 22 + 24 * len(lignes))
+            col = max(86, max(texte_largeur(a, 15, True) for a, _ in lignes) + 14)
+            larg = min(W - 24, col + max(texte_largeur(b, 15) for _, b in lignes) + 26)
+            r = pygame.Rect(W - 12 - larg, 140, larg, 22 + 24 * len(lignes))
             panneau(ecran, r, 200)
             for n, (a, b) in enumerate(lignes):
                 texte(ecran, a, (r.x + 12, r.y + 10 + 24 * n), 15, OR, gras=True)
-                texte(ecran, b, (r.x + 98, r.y + 10 + 24 * n), 15, TEXTE)
+                texte(ecran, b, (r.x + 12 + col, r.y + 10 + 24 * n), 15, TEXTE)
             return
         t = self.app.param.nom
         lignes = [
-            ("Clavier", f"flèches / {t('haut')}{t('gauche')}{t('bas')}{t('droite')} : curseur (Maj : plus vite)"),
-            ("", f"{t('elever')} : élever · {t('abaisser')} : abaisser · {t('aplanir')} : aplanir autour"),
-            ("", f"{t('maison')} : vos habitations · {t('lancer')} : lancer le pouvoir"),
+            ("Clavier", tr("flèches / {t} : curseur (Maj : plus vite)", t=t('haut') + t('gauche') + t('bas') + t('droite'))),
+            ("", tr("{a} : élever · {b} : abaisser", a=t('elever'), b=t('abaisser'))),
+            ("", tr("{a} : vos habitations · {b} : lancer le pouvoir", a=t('maison'), b=t('lancer'))),
             ("Souris", "clic gauche : élever · clic droit : abaisser"),
-            ("Pouvoirs", f"touches {t('p0')} à {t('p7')} ou clic sur les boutons en bas"),
-            ("Zoom", f"molette ou + / -   ·   {t('zoom_plus')} / {t('zoom_moins')}   ·   Origine : 100 %"),
-            ("Divers", f"{t('pause')} : pause · {t('territoire')} : territoire · {t('musique')} : musique"),
-            ("", f"F11 : plein écran · {t('nouvelle')} {t('nouvelle')} : nouvelle île · Échap : menu"),
+            ("Pouvoirs", tr("touches {a} à {b} ou clic sur les boutons en bas", a=t('p0'), b=t('p7'))),
+            ("Zoom", tr("molette ou + / -   ·   {a} / {b}   ·   Origine : 100 %", a=t('zoom_plus'), b=t('zoom_moins'))),
+            ("Divers", tr("{a} : pause · {b} : territoire · {c} : musique", a=t('pause'), b=t('territoire'), c=t('musique'))),
+            ("", tr("F11 : plein écran · {a} {a} : nouvelle île · Échap : menu", a=t('nouvelle'))),
             ("", "touches à choisir : menu → Paramètres"),
             ("But", "aplanissez : vos fidèles bâtissent plus grand"),
             ("", "vous n'agissez que sur votre territoire (pointillés)"),
@@ -1123,11 +1130,13 @@ class Partie:
         elif self.monde.ncamps > 1:
             lignes.append(("", "faites disparaître le peuple adverse pour gagner"))
         lignes.append(("", "F1 : masquer cette aide"))
-        r = pygame.Rect(W - 470, 66, 458, 22 + 21 * len(lignes))
+        col = max(80, max(texte_largeur(a, 13, True) for a, _ in lignes) + 14)    # selon la langue
+        larg = min(W - 24, col + max(texte_largeur(b, 13) for _, b in lignes) + 26)
+        r = pygame.Rect(W - 12 - larg, 140, larg, 22 + 21 * len(lignes))
         panneau(ecran, r, 200)
         for n, (a, b) in enumerate(lignes):
             texte(ecran, a, (r.x + 12, r.y + 10 + 21 * n), 13, OR, gras=True)
-            texte(ecran, b, (r.x + 92, r.y + 10 + 21 * n), 13, TEXTE)
+            texte(ecran, b, (r.x + 12 + col, r.y + 10 + 21 * n), 13, TEXTE)
 
     def ecran_fin(self, ecran):
         a = clamp(self.t_fin / 1.2, 0, 1)
@@ -1146,13 +1155,14 @@ class Partie:
         nom_g = NOMS_PEUPLES[self.monde.gagnant] if self.monde.gagnant is not None else "?"
         if m.en_equipes:
             eq = [NOMS_PEUPLES[k] for k in range(m.ncamps) if not m.hostile(k, m.gagnant)] if m.gagnant is not None else []
-            sous = ("Votre équipe règne sur les îles." if gagne else f"Les {' et les '.join(eq)} règnent sur les îles.")
+            sous = ("Votre équipe règne sur les îles." if gagne else
+                    tr("Les {a} et les {b} règnent sur les îles.", a=tr(eq[0]), b=tr(eq[-1])) if eq else "")
         elif self.spectateur:
-            sous = f"Les {nom_g} règnent seuls sur {'l’île' if m.ncamps <= 2 else 'les îles'}."
+            sous = tr("Les {p} règnent seuls sur l'île." if m.ncamps <= 2 else "Les {p} règnent seuls sur les îles.", p=tr(nom_g))
         else:
             sous = ("Votre peuple règne seul sur l'île." if gagne else
-                    "Votre peuple a disparu de l'île." if self.monde.ncamps <= 2 else f"Les {nom_g} règnent seuls sur les îles.")
-        texte(ecran, f"{sous}   ·   durée {mm} min {ss:02d} s", (W // 2, 104), 18, TEXTE, centre=True)
+                    "Votre peuple a disparu de l'île." if self.monde.ncamps <= 2 else tr("Les {p} règnent seuls sur les îles.", p=tr(nom_g)))
+        texte(ecran, tr("{texte}   ·   durée {m} min {s} s", texte=tr(sous), m=mm, s=f"{ss:02d}"), (W // 2, 104), 18, TEXTE, centre=True)
         retro = self.retro if self.mode == "client" else self.monde.retrospective()
         if retro and len(retro.get("hist", [])) >= 2:
             self.retrospective(ecran, retro, clamp((self.t_fin - .4) / 2.2, 0, 1))
@@ -1208,7 +1218,7 @@ class Partie:
         for v in range(0, int(tmax) + 1, pas_t):
             x = X(v)
             pygame.draw.line(s, (40, 46, 66), (x, zone.y), (x, zone.bottom))
-            texte(s, f"{v // 60} min", (x, zone.bottom + 5), 11, GRIS, centre=True, ombre=False)
+            texte(s, tr("{n} min", n=v // 60), (x, zone.bottom + 5), 11, GRIS, centre=True, ombre=False)
         for v in range(0, int(dmax * 1.08) + 1, max(1, int(dmax // 4) or 1)):
             texte(s, f"{v}", (zone.right + 8, Yd(v) - 7), 11, (150, 150, 165), ombre=False)
         pygame.draw.rect(s, (70, 76, 100), zone, 1)
@@ -1243,7 +1253,7 @@ class Partie:
             col = CAMPS[c][1]
             texte(s, noms[c], (zone.x - 8, y0 + rh // 2 - 18), 13, melange(col, (255, 255, 255), .35), gras=True, droite=True)
             if self.monde.en_equipes:
-                texte(s, f"équipe {self.monde.equipe[c] + 1}", (zone.x - 8, y0 + rh // 2 - 2), 10, GRIS, droite=True, ombre=False)
+                texte(s, tr("équipe {n}", n=self.monde.equipe[c] + 1), (zone.x - 8, y0 + rh // 2 - 2), 10, GRIS, droite=True, ombre=False)
             pygame.draw.line(s, (50, 56, 78), (zone.x, bas), (zone.right, bas))
             fin = next((e[0] for e in jr if e[1] == c and e[2] == "elimine"), None)
             if fin is not None:                 # peuple éliminé : une croix à l'heure de sa disparition
@@ -1284,8 +1294,9 @@ class Partie:
             pr = sum(1 for e in jr if e[1] == c and e[2] == "prise")
             ra = sum(1 for e in jr if e[1] == c and e[2] == "rase")
             so = sum(1 for e in jr if e[1] == c and isinstance(e[2], int))
-            txt = (f"{noms[c]} : force max {fm} · {dm} demeures au plus · {pr} demeures prises · {ra} rasées par le chevalier"
-                   f" · {so} sorts · {self.monde.noyes[c]} morts hors des demeures")
+            txt = tr("{p} : force max {fm} · {dm} demeures au plus · {pr} demeures prises · {ra} rasées par le chevalier"
+                     " · {so} sorts · {mo} morts hors des demeures", p=tr(noms[c]), fm=fm, dm=dm, pr=pr, ra=ra, so=so,
+                     mo=self.monde.noyes[c])
             texte(s, txt, (L // 2, y + c * 20), 13 if nc <= 2 else 12, melange(CAMPS[c][1], (255, 255, 255), .45), centre=True)
         texte(s, "icônes : sorts lancés   ·   barres : demeures prises   ·   trait doré : un chevalier part à l'attaque",
               (L // 2, zone.bottom + 22), 11, GRIS, centre=True, ombre=False)
@@ -1325,6 +1336,7 @@ class Menu:
         self.parties = []
         self.sel = None                 # bouton choisi au clavier
         self.attente_touche = None      # page des touches : action qui attend sa nouvelle touche
+        self.doc = 0                    # page de documentation affichée
         if app.demo is None:
             app.demo = Partie(app, "demo")
         self.titre = titre_dore("Terra Divina", 92)
@@ -1349,25 +1361,56 @@ class Menu:
         cx, y0 = W // 2, 300
         b = []
 
+        serre = self.page in ("principal", "parametres")       # six ou sept boutons : un peu plus serrés
+        pas, haut = (58, 52) if self.page == "parametres" else (64, 56)
+
         def bouton(n, libelle, action, sous=None, largeur=380, actif=True):
-            b.append(Bouton((cx - largeur // 2, y0 + n * 68, largeur, 56), libelle, action, 20, actif, sous))
+            if serre:
+                b.append(Bouton((cx - largeur // 2, y0 - 60 + n * pas, largeur, haut), libelle, action, 20, actif, sous))
+            else:
+                b.append(Bouton((cx - largeur // 2, y0 + n * 68, largeur, 56), libelle, action, 20, actif, sous))
 
         if self.page == "principal":
-            bouton(0, "Jouer contre l'ordinateur", lambda: self.aller("solo"), "1 à 3 dieux rivaux")
-            bouton(1, "Partie en réseau local", lambda: self.aller("reseau"), "PC et téléphones sur le même réseau, 2 à 4 peuples")
-            bouton(2, "Bac à sable", lambda: self.app.aller(Partie(self.app, "bac")), "modeler en paix, sans adversaire")
-            bouton(3, "Paramètres", lambda: self.aller("parametres"), "musique, graphismes, touches")
-            bouton(4, "Quitter", self.app.quitter)
+            bouton(0, "Jouer contre l'ordinateur", lambda: self.aller("solo"), "1 à 3 dieux rivaux", largeur=460)
+            bouton(1, "Partie en réseau local", lambda: self.aller("reseau"), "PC et téléphones sur le même réseau, 2 à 4 peuples", largeur=460)
+            bouton(2, "Bac à sable", lambda: self.app.aller(Partie(self.app, "bac")), "modeler en paix, sans adversaire", largeur=460)
+            bouton(3, "Documentation", lambda: self.aller("doc"), "les règles, les pouvoirs, les commandes", largeur=460)
+            bouton(4, "Paramètres", lambda: self.aller("parametres"), "langue, musique, graphismes, touches", largeur=460)
+            bouton(5, "Quitter", self.app.quitter, largeur=460)
+        elif self.page == "doc":
+            n = len(pages_documentation())
+            self.doc = int(clamp(self.doc, 0, n - 1))
+            yb = H - 74
+            b.append(Bouton((cx - 470, yb, 220, 46), "◀ Précédent", lambda: self.page_doc(-1), 18, self.doc > 0))
+            b.append(Bouton((cx - 235, yb, 220, 46), "Sommaire", lambda: self.page_doc(-self.doc), 18, self.doc > 0))
+            b.append(Bouton((cx + 15, yb, 220, 46), "Suivant ▶", lambda: self.page_doc(1), 18, self.doc < n - 1))
+            b.append(Bouton((cx + 250, yb, 220, 46), "Retour", lambda: self.aller("principal"), 18))
+            if self.doc == 0:                   # sommaire : un bouton par chapitre
+                for k, (titre, _, _) in enumerate(pages_documentation()[1:]):
+                    col, lig = divmod(k, (n - 1 + 1) // 2)
+                    b.append(Bouton((cx - 440 + col * 450, 250 + lig * 50, 430, 42), titre,
+                                    (lambda p=k + 1: self.page_doc(p - self.doc)), 17))
         elif self.page == "parametres":
             P, mus = self.app.param, self.app.musique
-            bouton(0, f"Musique : {NOMS_MUSIQUES.get(P.musique, '?')}", self.musique_suivante, "cliquer pour changer de morceau",
+            bouton(0, tr("Langue : {l}", l=NOM_LANGUE[P.langue]), self.langue_suivante, "Français, English, Español, Deutsch, Русский",
                    largeur=460)
-            bouton(1, f"Musique {'activée' if mus.active else 'coupée'}", self.basculer_musique,
-                   f"touche {P.nom('musique')} en jeu", largeur=460)
-            bouton(2, f"Détails graphiques : {NOMS_DETAILS[P.details]}", self.details_suivants,
+            bouton(1, tr("Musique : {m}", m=tr(NOMS_MUSIQUES.get(P.musique, '?'))), self.musique_suivante, "cliquer pour changer de morceau",
+                   largeur=460)
+            bouton(2, "Musique activée" if mus.active else "Musique coupée", self.basculer_musique,
+                   tr("touche {t} en jeu", t=P.nom('musique')), largeur=460)
+            bouton(3, tr("Détails graphiques : {d}", d=tr(NOMS_DETAILS[P.details])), self.details_suivants,
                    "faible : le plus rapide · moyen · élevé : le plus beau", largeur=460)
-            bouton(3, "Touches du clavier", lambda: self.aller("touches"), "les choisir une à une", largeur=460)
-            bouton(4, "Retour", lambda: self.aller("principal"), largeur=460)
+            bouton(4, "Rythme de la partie", lambda: self.aller("rythme"), tr("naissances {n} · vitesse {v}",
+                   n=tr(P.nom_naissances()), v=tr(P.nom_vitesse())), largeur=460)
+            bouton(5, "Touches du clavier", lambda: self.aller("touches"), "les choisir une à une", largeur=460)
+            bouton(6, "Retour", lambda: self.aller("principal"), largeur=460)
+        elif self.page == "rythme":
+            P = self.app.param
+            bouton(0, tr("Naissances : {n}", n=tr(P.nom_naissances())), lambda: self.rythme_suivant("naissances"),
+                   "temps entre deux naissances dans une demeure", largeur=520)
+            bouton(1, tr("Vitesse du jeu : {v}", v=tr(P.nom_vitesse())), lambda: self.rythme_suivant("vitesse"),
+                   "tout le jeu : marche, naissances, foi, ordinateur", largeur=520)
+            bouton(3, "Retour", lambda: self.aller("parametres"), largeur=520)
         elif self.page == "touches":
             P = self.app.param
             for n, (act, lib, _) in enumerate(ACTIONS_TOUCHES):
@@ -1380,7 +1423,7 @@ class Menu:
         elif self.page == "solo":
             n_riv = self.app.peuples - 1
             txt = ("Rivaux : 1 (duel, deux îles)" if n_riv == 1 else
-                   "Équipes : vous et les verts contre 2" if self.app.equipes else f"Rivaux : {n_riv} ({n_riv + 1} peuples, quatre îles)")
+                   "Équipes : vous et les verts contre 2" if self.app.equipes else tr("Rivaux : {n} ({p} peuples, quatre îles)", n=n_riv, p=n_riv + 1))
             bouton(0, txt, self.peuples_suivants, "cliquer pour changer : 1, 2, 3 rivaux ou 2 contre 2", largeur=460)
             for n, (niv, sous) in enumerate((("facile", "il prend son temps"), ("normal", "un adversaire honnête"),
                                              ("difficile", "rapide et agressif"))):
@@ -1390,12 +1433,13 @@ class Menu:
             bouton(4, "Retour", lambda: self.aller("principal"), largeur=460)
         elif self.page == "reseau":
             n = self.app.peuples
-            bouton(0, "Peuples : 4, deux contre deux" if self.app.equipes else f"Peuples : {n}, chacun pour soi" if n > 2 else f"Peuples : {n}",
+            bouton(0, "Peuples : 4, deux contre deux" if self.app.equipes else tr("Peuples : {n}, chacun pour soi", n=n) if n > 2 else tr("Peuples : {n}", n=n),
                    self.peuples_suivants, "2, 3, 4 ou 2 contre 2 ; les places libres : l'ordinateur", largeur=460)
-            bouton(1, "Héberger une partie", self.heberger, f"vous jouez les bleus, jusqu'à {n - 1} autre{'s' if n > 2 else ''} joueur{'s' if n > 2 else ''}",
+            bouton(1, "Héberger une partie", self.heberger, "vous jouez les bleus, face à un autre joueur" if n == 2 else
+                   tr("vous jouez les bleus, jusqu'à {n} autres joueurs", n=n - 1),
                    largeur=460)
             bouton(2, "Rejoindre une partie", lambda: self.aller("rejoindre"), "un PC ou un téléphone qui héberge", largeur=460)
-            bouton(3, f"Serveur pour {n} joueurs", lambda: self.heberger(serveur=True),
+            bouton(3, tr("Serveur pour {n} joueurs", n=n), lambda: self.heberger(serveur=True),
                    "ce PC ne joue pas : les téléphones s'affrontent", largeur=460)
             bouton(4, "Retour", lambda: self.aller("principal"), largeur=460)
         elif self.page == "heberger":
@@ -1410,7 +1454,7 @@ class Menu:
                 self.saisie = Saisie((cx - 190, y0 + 230, 260, 44), "192.168.1.")
             for n, (ip, nom, port) in enumerate(self.parties[:3]):
                 b.append(Bouton((cx - 250, y0 + 22 + n * 62, 500, 52), nom, (lambda a=ip, p=port: self.connecter(a, p)),
-                                18, True, f"{ip} — cliquer pour rejoindre"))
+                                18, True, tr("{ip} — cliquer pour rejoindre", ip=ip)))
             b.append(Bouton((cx + 80, y0 + 230, 110, 44), "Rejoindre", lambda: self.connecter(self.saisie.valeur.strip()), 16))
             b.append(Bouton((cx - 190, y0 + 300, 380, 50), "Retour", lambda: self.aller("reseau"), 18))
         self.boutons = b
@@ -1437,6 +1481,20 @@ class Menu:
         P.enregistrer()
         if self.app.demo is not None:
             self.app.demo.rendu.regler_details(P.details)
+        self.construire()
+
+    def rythme_suivant(self, quoi):
+        self.app.param.suivant(quoi)
+        self.construire()
+
+    def langue_suivante(self):
+        P = self.app.param
+        P.changer_langue(LANGUES_CODES[(LANGUES_CODES.index(P.langue) + 1) % len(LANGUES_CODES)])
+        self.construire()
+
+    def page_doc(self, pas):
+        self.doc = int(clamp(self.doc + pas, 0, len(pages_documentation()) - 1))
+        self.sel = None
         self.construire()
 
     def capturer(self, action):
@@ -1471,12 +1529,12 @@ class Menu:
         n = self.app.peuples
         places = n if serveur else n - 1
         try:
-            nom = f"Partie de {nom_appareil()}" if not serveur else f"Serveur {nom_appareil()}"
+            nom = tr("Partie de {n}", n=nom_appareil()) if not serveur else tr("Serveur {n}", n=nom_appareil())
             if n > 2:
-                nom = f"{nom[:22]} ({'2 contre 2' if self.app.equipes else f'{n} peuples'})"
+                nom = f"{nom[:22]} ({tr('2 contre 2') if self.app.equipes else tr('{n} peuples', n=n)})"
             self.hote = reseau.Hote(nom[:34], places=places, serveur=serveur)
         except OSError as e:
-            self.aller("reseau", f"Impossible d'ouvrir le port {PORT_TCP} : {e.strerror or e}")
+            self.aller("reseau", msg("Impossible d'ouvrir le port {p} : {e}", p=PORT_TCP, e=str(e.strerror or e)))
             return
         self.aller("heberger")
 
@@ -1489,11 +1547,11 @@ class Menu:
             try:
                 res["ok"] = reseau.rejoindre(adresse, port)
             except ConnectionError as e:
-                res["err"] = str(e)
+                res["err"] = list(e.args) if len(e.args) == 2 and isinstance(e.args[1], dict) else str(e)
         th = threading.Thread(target=tache, daemon=True)
         th.start()
         self.essai = (th, res)
-        self.message = f"Connexion à {adresse}…"
+        self.message = msg("Connexion à {a}…", a=adresse)
 
     def evenement(self, e):
         if self.attente_touche and e.type == pygame.KEYDOWN:
@@ -1501,7 +1559,7 @@ class Menu:
             if e.key == pygame.K_ESCAPE:
                 self.message = None
             elif self.app.param.attribuer(act, e):
-                self.message = f"{dict((a, l) for a, l, _ in ACTIONS_TOUCHES)[act]} : {self.app.param.nom(act)}"
+                self.message = msg("{a} : {t}", a=dict((a, l) for a, l, _ in ACTIONS_TOUCHES)[act], t=self.app.param.nom(act))
             else:
                 self.message = "Échec : cette touche est réservée (Échap, F11, flèches)"
             self.construire()
@@ -1512,7 +1570,7 @@ class Menu:
             self.construire()
             return
         if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
-            if self.page == "touches":
+            if self.page in ("touches", "rythme"):
                 self.aller("parametres")
             elif self.page == "principal":
                 self.app.quitter()
@@ -1521,6 +1579,10 @@ class Menu:
             return
         if e.type == pygame.KEYDOWN and e.key == pygame.K_F11:
             pygame.display.toggle_fullscreen()
+            return
+        if self.page == "doc" and e.type == pygame.KEYDOWN and e.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_PAGEUP,
+                                                                       pygame.K_PAGEDOWN, pygame.K_HOME):
+            self.page_doc(-self.doc if e.key == pygame.K_HOME else -1 if e.key in (pygame.K_LEFT, pygame.K_PAGEUP) else 1)
             return
         actifs = [n for n, b in enumerate(self.boutons) if b.actif]
         if e.type == pygame.KEYDOWN and e.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_TAB) and actifs:
@@ -1583,7 +1645,7 @@ class Menu:
                 camp = rep.get("camp", 1)
                 self.app.aller(Partie(self.app, "client", connexion=conn, camp=camp if camp in range(MAX_CAMPS) else 1))
             else:
-                self.message = "Échec : " + res.get("err", "inconnu")
+                self.message = msg("Échec : {e}", e=tr_msg(res.get("err", "inconnu")))
 
     def dessiner(self, ecran):
         self.app.demo.dessiner(ecran)
@@ -1593,12 +1655,16 @@ class Menu:
             pygame.draw.rect(voile, (6, 10, 24, a), (0, y, W, 4))
         ecran.blit(voile, (0, 0))
         flot = math.sin(self.t * 1.2) * 4
-        ecran.blit(self.titre, (W // 2 - self.titre.get_width() // 2, 70 + flot))
-        if self.page != "touches":
+        if self.page == "doc":
+            dessiner_page(ecran, self.doc, self.app.param)
+        else:
+            ecran.blit(self.titre, (W // 2 - self.titre.get_width() // 2, 70 + flot))
+        if self.page not in ("touches", "doc"):
             texte(ecran, "Façonnez la terre. Guidez vos fidèles. Faites reculer le dieu rival.",
                   (W // 2, 200), 18, (230, 222, 200), centre=True)
         sous_titres = {"solo": "Choisissez la force de votre rival", "reseau": "Plusieurs appareils sur le même réseau local",
-                       "heberger": "", "rejoindre": "Parties trouvées sur le réseau local", "parametres": "Paramètres",
+                       "heberger": "", "rejoindre": "Parties trouvées sur le réseau local", "parametres": "",
+                       "rythme": "Pour les parties lancées depuis cet appareil (en réseau : celui qui héberge)",
                        "touches": "Cliquez une action (ou ↑ ↓ + Entrée), puis appuyez sur sa nouvelle touche"}
         if self.page in sous_titres and sous_titres[self.page]:
             texte(ecran, sous_titres[self.page], (W // 2, 196 if self.page == "touches" else 258), 17, OR, gras=True, centre=True)
@@ -1609,32 +1675,33 @@ class Menu:
             places = self.hote.places if self.hote else 1
             venus = len(self.hote.liens) if self.hote else 0
             if serveur:
-                titre = f"Serveur : {venus}/{places} joueurs connectés{pts}"
+                titre = tr("{t}{p}", t=tr("Serveur : {v}/{p} joueurs connectés", v=venus, p=places), p=pts)
                 aide = "Sur chaque téléphone ou PC : Partie en réseau local → Rejoindre une partie."
             elif places == 1:
-                titre = f"En attente d'un second joueur{pts}"
+                titre = tr("{t}{p}", t=tr("En attente d'un second joueur"), p=pts)
                 aide = "Sur l'autre appareil : Partie en réseau local → Rejoindre une partie."
             else:
-                titre = f"Joueurs connectés : {venus}/{places}{pts}"
+                titre = tr("{t}{p}", t=tr("Joueurs connectés : {v}/{p}", v=venus, p=places), p=pts)
                 aide = "Sur les autres appareils : Partie en réseau local → Rejoindre une partie."
             texte(ecran, titre, (W // 2, 310), 22, OR, gras=True, centre=True)
-            texte(ecran, f"Adresse de cet appareil : {reseau.adresse_locale()}", (W // 2, 352), 18, TEXTE, centre=True)
+            texte(ecran, tr("Adresse de cet appareil : {a}", a=reseau.adresse_locale()), (W // 2, 352), 18, TEXTE, centre=True)
             texte(ecran, aide, (W // 2, 390), 15, GRIS, centre=True)
             texte(ecran, "La partie y apparaît toute seule (sinon, saisir l'adresse ci-dessus).", (W // 2, 414), 15, GRIS, centre=True)
         if self.page == "rejoindre":
             if not self.parties:
                 pts = "." * (1 + int(self.t * 2) % 3)
-                texte(ecran, f"Recherche des parties{pts}", (W // 2, 330), 17, GRIS, centre=True)
+                texte(ecran, tr("{t}{p}", t=tr("Recherche des parties"), p=pts), (W // 2, 330), 17, GRIS, centre=True)
             texte(ecran, "ou adresse IP de l'hôte :", (W // 2 - 190, 505), 14, GRIS)
             self.saisie.dessiner(ecran, 1 / FPS)
         for b in self.boutons:
             b.dessiner(ecran)
         if self.message:
-            texte(ecran, self.message, (W // 2, 624 if self.page == "touches" else H - 60), 16, ROUGE_ERREUR if self.message.startswith(("Échec", "Impossible")) else OR, centre=True)
+            fr = self.message[0] if isinstance(self.message, list) else str(self.message)
+            texte(ecran, tr_msg(self.message), (W // 2, 624 if self.page == "touches" else H - 60), 16,
+                  ROUGE_ERREUR if fr.startswith(("Échec", "Impossible")) else OR, centre=True)
         texte(ecran, "Terra Divina — logiciel libre (GNU GPL v3)", (W - 14, H - 24), 12, (140, 140, 150), droite=True)
         mus = self.app.musique
-        etat = "activée" if mus.active else "coupée"
-        texte(ecran, f"↑ ↓ + Entrée : choisir   ·   M : musique {etat}", (14, H - 24), 12, (160, 160, 170))
+        texte(ecran, "↑ ↓ + Entrée : choisir   ·   M : musique activée" if mus.active else "↑ ↓ + Entrée : choisir   ·   M : musique coupée", (14, H - 24), 12, (160, 160, 170))
 
 
 class BoutonTouche(Bouton):
