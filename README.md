@@ -65,6 +65,8 @@ Si un joueur se déconnecte, l'ordinateur prend sa place.
 
 Les touches du clavier se changent une à une dans **Paramètres → Touches du clavier** (les flèches, Échap, F11 et le pavé numérique marchent toujours en plus).
 
+**Rétrospective** : en fin de partie, l'écran de victoire ou de défaite trace la force de chaque peuple au fil du temps (et, en pointillés, son nombre de demeures), avec, sous les courbes, les sorts lancés par chacun, les demeures prises toutes les 20 s et les départs à l'attaque du chevalier, puis un bilan chiffré. En réseau, l'hôte l'envoie aux joueurs.
+
 **Paramètres** (menu principal) : le morceau de musique, la musique oui / non, le niveau de détail graphique et les touches. Les réglages sont gardés d'une partie à l'autre (`~/.config/terra-divina/parametres.json` sous Linux, `%APPDATA%\TerraDivina` sous Windows, stockage de l'application sur Android).
 
 - **Musique** : composée par le jeu lui-même, aucun fichier audio, mélodie improvisée à chaque fois. Quatre morceaux : *L'île* (ré mineur), *L'aube* (sol majeur, plus vive), *La guerre des dieux* (la mineur, avec tambours), *La nuit sacrée* (mi dorien, lente) ; ou *Tous, tour à tour* (un nouveau morceau toutes les trois minutes environ).

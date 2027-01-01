@@ -89,6 +89,11 @@ class Monde:
         self.foi = [FOI_DEPART, FOI_DEPART]
         self.noyes = [0, 0]
         self.gagnant = None
+        # rétrospective de fin de partie : [temps, force bleus, force rouges, demeures bleues, demeures rouges]
+        # toutes les 5 s, et journal des coups portés : [temps, camp, quoi] (quoi = n° de pouvoir, "prise", "rase")
+        self.historique = []
+        self.journal = []
+        self.t_hist = 0.0
         self.ralliement = [None, None]          # [x, y, temps restant]
         self._chev = [(None, None), (None, None)]
         self.rassemblement = [None, None]       # chevalier en formation : [x, y, temps restant, id du chevalier ou -1]
@@ -278,7 +283,20 @@ class Monde:
         if self.foi[camp] < cout:
             return f"Pas assez de foi ({cout} nécessaires)"
         self.foi[camp] -= cout
+        self.noter(camp, pouvoir)
         return None
+
+    def noter(self, camp, quoi):
+        """Inscrit un coup porté au journal de la partie (pour la rétrospective)."""
+        if len(self.journal) < 4000:
+            self.journal.append([round(self.temps, 1), camp, quoi])
+
+    def noter_historique(self):
+        s0, s1 = self.stats(0), self.stats(1)
+        self.historique.append([round(self.temps, 1), s0[0], s1[0], s0[1], s1[1]])
+
+    def retrospective(self):
+        return {"hist": self.historique[-800:], "jr": self.journal[-4000:]}
 
     def marquer_case(self, i, j):
         if self.sales is not None:
@@ -377,6 +395,7 @@ class Monde:
             self.evenements.append((camp, "Le rassemblement s'achève sans chevalier"))
             return
         ch.mode, ch.cible, ch.assaut, ch.chemin, ch.pause = "chevalier", None, None, None, .5
+        self.noter(camp, "charge")
         self.effets.append(("prise", ch.x, ch.y, camp))
         self.evenements.append((camp, f"Le chevalier de force {ch.pop} part au combat !"))
         self.evenements.append((1 - camp, "Un chevalier ennemi est en marche !"))
@@ -497,6 +516,7 @@ class Monde:
                     if plan and len(plan) < 12:
                         self.appliquer(plan)
         self.effets.append(("seisme", i, j, camp))
+        self.noter(camp, SEISME)
         self.evenements.append((camp, "Séisme !"))
         self.evenements.append((1 - camp, "Un séisme frappe la terre !"))
         self.verifier_habitations()
@@ -514,6 +534,7 @@ class Monde:
         if self.foi[camp] < cout:
             return f"Pas assez de foi ({cout} nécessaires)"
         self.foi[camp] -= cout
+        self.noter(camp, APPEL)
         self.ralliement[camp] = [i + .5, j + .5, DUREE_APPEL]
         for f in self.fideles:
             if f.camp == camp and f.mode not in ("chevalier", "garde", "armageddon") and \
@@ -833,6 +854,7 @@ class Monde:
             self._occ = None
             self.effets.append(("ruine", hab.i + .5, hab.j + .5, hab.camp))
             self.effets.append(("combat", hab.i + .5, hab.j + .5, -1))
+            self.noter(f.camp, "rase")
             if hab.niveau >= 2:
                 self.evenements.append((hab.camp, "Le chevalier ennemi a rasé une de vos habitations !"))
             f.assaut, f.cible, f.chemin, f.pause = None, None, None, .5
@@ -851,6 +873,7 @@ class Monde:
             hab.pop = gens(f.pop - defense, hab.niveau)
             hab.t = 0.0
             self.effets.append(("prise", hab.i + .5, hab.j + .5, f.camp))
+            self.noter(f.camp, "prise")
             if hab.niveau >= 2:                 # on n'annonce que les prises importantes
                 nom = NIVEAUX[hab.niveau][0].lower()
                 fem = nom == "maison"
@@ -1207,11 +1230,17 @@ class Monde:
         if self.t_influence <= 0:
             self.t_influence = .25
             self.calculer_influence()
+        if self.ncamps > 1 and self.gagnant is None:
+            self.t_hist -= dt
+            if self.t_hist <= 0:
+                self.t_hist = 5.0
+                self.noter_historique()
         if self.ncamps > 1 and self.gagnant is None and self.temps > 2:
             pops = [self.stats(c)[0] for c in range(2)]
             for c in range(2):
                 if pops[c] == 0:
                     self.gagnant = 1 - c
+                    self.noter_historique()
                     self.evenements.append((-1, f"Le peuple {CAMPS[c][0].lower()} a disparu"))
 
     def stats(self, camp):

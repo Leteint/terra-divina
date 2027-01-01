@@ -75,6 +75,16 @@ def test_sans_ecran(dossier):
           "relief identique" if ph.monde.h == pc.monde.h else "RELIEF DIFFÉRENT",
           f"; fidèles hôte/client {len(ph.monde.fideles)}/{len(pc.monde.fideles)}")
     capture("7_client_reseau", pc)
+    ph.monde.gagnant = 0                         # fin de partie : le client reçoit la rétrospective
+    ph.monde.noter_historique()
+    for _ in range(60):
+        ph.maj(1 / 60)
+        pc.maj(1 / 60)
+        time.sleep(1 / 240)
+    rc = pc.retro or {}
+    print(f"rétrospective : hôte {len(ph.monde.historique)} points / {len(ph.monde.journal)} coups,",
+          f"client {len(rc.get('hist', []))} points / {len(rc.get('jr', []))} coups")
+    capture("7_client_fin", pc, 2)
     conn_c.fermer()
     for _ in range(30):
         ph.maj(1 / 60)

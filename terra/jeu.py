@@ -152,6 +152,9 @@ class Partie:
 
     # ------------------------------------------------------------ mise en place
     def nouvelle_partie(self):
+        self.retro = None
+        self.t_retro = 0.0
+        self.graphe = None
         if self.mode == "client":
             self.monde = Monde(generer=False)
             self.monde.sales = None
@@ -706,6 +709,10 @@ class Partie:
             self.version_envoyee = m.version
             e.update(t="etat", eff=[[a, round(x, 2), round(y, 2), c_] for a, x, y, c_ in self.tampon_eff[-80:]],
                      evt=self.tampon_evt[-10:], pause=self.pause)
+            if m.gagnant is not None and self.t_retro <= 0:     # la rétrospective, de temps en temps
+                e["retro"] = m.retrospective()
+                self.t_retro = 3.0
+            self.t_retro -= CADENCE_RESEAU
             self.tampon_eff, self.tampon_evt = [], []
             for _, c in self.liens:
                 c.envoyer(e)
@@ -737,6 +744,9 @@ class Partie:
             self.interp[f.id] = (x0, y0, f.x, f.y)
         self.t_interp = 0.0
         self.pause = bool(d.get("pause"))
+        if isinstance(d.get("retro"), dict):
+            self.retro = d["retro"]
+            self.graphe = None
         eff = []
         for e in d.get("eff", []):
             try:
@@ -1083,24 +1093,142 @@ class Partie:
     def ecran_fin(self, ecran):
         a = clamp(self.t_fin / 1.2, 0, 1)
         voile = pygame.Surface((W, H), pygame.SRCALPHA)
-        voile.fill((6, 8, 16, int(150 * a)))
+        voile.fill((6, 8, 16, int(200 * a)))
         ecran.blit(voile, (0, 0))
         gagne = self.monde.gagnant == self.camp
-        img = titre_dore("Victoire !" if gagne else "Défaite…", 84)
+        img = titre_dore("Victoire !" if gagne else "Défaite…", 62)
         if not gagne:
             img = img.copy()
             img.fill((255, 150, 140, 255), special_flags=pygame.BLEND_RGBA_MULT)
         img.set_alpha(int(255 * a))
-        ecran.blit(img, (W // 2 - img.get_width() // 2, H // 2 - 130))
-        sous = ("Votre peuple règne seul sur l'île." if gagne else "Votre peuple a disparu de l'île.")
-        texte(ecran, sous, (W // 2, H // 2 - 10), 22, TEXTE, centre=True)
+        ecran.blit(img, (W // 2 - img.get_width() // 2, 18))
         mm, ss = divmod(int(self.monde.temps), 60)
-        texte(ecran, f"Durée : {mm} min {ss:02d} s   ·   Noyés : {self.monde.noyes[self.camp]}", (W // 2, H // 2 + 24), 15, GRIS, centre=True)
-        if self.mode == "client":
-            texte(ecran, "L'hôte peut relancer une partie (N)   ·   Échap : menu", (W // 2, H // 2 + 70), 17, OR, centre=True)
+        sous = ("Votre peuple règne seul sur l'île." if gagne else "Votre peuple a disparu de l'île.")
+        texte(ecran, f"{sous}   ·   durée {mm} min {ss:02d} s", (W // 2, 104), 18, TEXTE, centre=True)
+        retro = self.retro if self.mode == "client" else self.monde.retrospective()
+        if retro and len(retro.get("hist", [])) >= 2:
+            self.retrospective(ecran, retro, clamp((self.t_fin - .4) / 2.2, 0, 1))
         else:
-            texte(ecran, "Clic, Entrée ou N : nouvelle île   ·   Échap : menu", (W // 2, H // 2 + 70), 17, OR, centre=True)
+            texte(ecran, "Rétrospective en attente de l'hôte…" if self.mode == "client" else "Partie trop courte pour une rétrospective",
+                  (W // 2, H // 2), 16, GRIS, centre=True)
+        if self.mode == "client":
+            texte(ecran, "L'hôte peut relancer une partie (N)   ·   Échap : menu", (W // 2, H - 34), 17, OR, centre=True)
+        else:
+            texte(ecran, "Clic, Entrée ou N : nouvelle île   ·   Échap : menu", (W // 2, H - 34), 17, OR, centre=True)
 
+    # ------------------------------------------------------------ rétrospective
+    def retrospective(self, ecran, retro, u):
+        """Courbes de force des deux peuples au fil du temps, avec les coups portés par chacun."""
+        cle = (len(retro["hist"]), len(retro["jr"]), self.camp)
+        if self.graphe is None or self.graphe[0] != cle:
+            self.graphe = (cle,) + self.dessiner_graphe(retro)
+        _, surf, zone = self.graphe
+        r = surf.get_rect(topleft=(W // 2 - surf.get_width() // 2, 136))
+        ecran.blit(surf, r)
+        if u < 1:                               # les courbes se déroulent de gauche à droite
+            cache = pygame.Rect(r.x + zone.x + int(zone.w * u), r.y + zone.y - 4, zone.w - int(zone.w * u) + 2, zone.h + 8)
+            pygame.draw.rect(ecran, (14, 18, 32), cache.clip(r.inflate(-4, -4)))
+
+    def dessiner_graphe(self, retro):
+        hist = [h for h in retro["hist"] if isinstance(h, list) and len(h) >= 5]
+        jr = [e for e in retro["jr"] if isinstance(e, list) and len(e) >= 3]
+        L, Hh = 1120, 500
+        s = pygame.Surface((L, Hh))             # opaque : rien ne transparaît derrière le graphique
+        s.fill((14, 18, 32))
+        pygame.draw.rect(s, OR_SOMBRE, s.get_rect(), 2)
+        zone = pygame.Rect(78, 44, L - 78 - 64, 236)           # courbes
+        tmax = max(1.0, hist[-1][0])
+        fmax = max(10, max(max(h[1], h[2]) for h in hist))
+        dmax = max(4, max(max(h[3], h[4]) for h in hist))
+        X = lambda t: zone.x + zone.w * clamp(t / tmax, 0, 1)
+        Yf = lambda f: zone.bottom - zone.h * f / (fmax * 1.08)
+        Yd = lambda d: zone.bottom - zone.h * d / (dmax * 1.08)
+        # quadrillage et axes
+        pas_f = 10 ** max(0, len(str(int(fmax))) - 1)
+        if fmax / pas_f < 3:
+            pas_f //= 2 or 1
+        for v in range(0, int(fmax * 1.08) + 1, max(1, pas_f)):
+            y = Yf(v)
+            pygame.draw.line(s, (40, 46, 66), (zone.x, y), (zone.right, y))
+            texte(s, f"{v}", (zone.x - 8, y - 7), 11, GRIS, droite=True, ombre=False)
+        pas_t = 60 if tmax <= 900 else 120 if tmax <= 1800 else 300
+        for v in range(0, int(tmax) + 1, pas_t):
+            x = X(v)
+            pygame.draw.line(s, (40, 46, 66), (x, zone.y), (x, zone.bottom))
+            texte(s, f"{v // 60} min", (x, zone.bottom + 5), 11, GRIS, centre=True, ombre=False)
+        for v in range(0, int(dmax * 1.08) + 1, max(1, int(dmax // 4) or 1)):
+            texte(s, f"{v}", (zone.right + 8, Yd(v) - 7), 11, (150, 150, 165), ombre=False)
+        pygame.draw.rect(s, (70, 76, 100), zone, 1)
+        texte(s, "force du peuple", (zone.x, 14), 13, TEXTE, gras=True)
+        texte(s, "— trait plein : force (habitants × force de leur demeure)   ·   pointillés : nombre de demeures (échelle de droite)",
+              (zone.x + 130, 15), 12, GRIS, ombre=False)
+        # courbes : aire teintée + trait de force, pointillés des demeures
+        for c in (1, 0):
+            col = CAMPS[c][1]
+            pts = [(X(h[0]), Yf(h[1 + c])) for h in hist]
+            aire = pygame.Surface((L, Hh), pygame.SRCALPHA)
+            pygame.draw.polygon(aire, col + (46,), [(pts[0][0], zone.bottom)] + pts + [(pts[-1][0], zone.bottom)])
+            s.blit(aire, (0, 0))
+            pygame.draw.lines(s, melange(col, (255, 255, 255), .15), False, pts, 3)
+            dpts = [(X(h[0]), Yd(h[3 + c])) for h in hist]
+            for k in range(0, len(dpts) - 1, 2):
+                pygame.draw.line(s, melange(col, (255, 255, 255), .45), dpts[k], dpts[k + 1], 1)
+        # sommets de force
+        for c in (0, 1):
+            h = max(hist, key=lambda h: h[1 + c])
+            x, y = X(h[0]), Yf(h[1 + c])
+            pygame.draw.circle(s, (255, 255, 255), (int(x), int(y)), 4)
+            pygame.draw.circle(s, CAMPS[c][1], (int(x), int(y)), 3)
+            texte(s, f"{h[1 + c]}", (x + 7, y - 16), 12, melange(CAMPS[c][1], (255, 255, 255), .4), gras=True)
+        # coups portés : une ligne par peuple, sous les courbes
+        noms = {0: "Bleus", 1: "Rouges"}
+        seau = 20.0
+        icones = {}
+        for c in (0, 1):
+            y0 = zone.bottom + 40 + c * 62
+            col = CAMPS[c][1]
+            texte(s, noms[c], (zone.x - 8, y0 + 10), 13, melange(col, (255, 255, 255), .35), gras=True, droite=True)
+            pygame.draw.line(s, (50, 56, 78), (zone.x, y0 + 44), (zone.right, y0 + 44))
+            prises = {}
+            for t, camp, quoi in jr:
+                if camp == c and quoi in ("prise", "rase"):
+                    b = int(t // seau)
+                    prises[b] = prises.get(b, 0) + 1
+            pic = max(prises.values(), default=1)
+            for b, n in prises.items():       # barres : demeures prises ou rasées toutes les 20 s
+                x = X(b * seau)
+                w = max(2, X((b + 1) * seau) - x - 1)
+                hb = max(2, 20 * n / max(pic, 4))
+                pygame.draw.rect(s, melange(col, (255, 255, 255), .2), (x, y0 + 44 - hb, w, hb))
+            dernier, dy = -99, 0
+            for t, camp, quoi in sorted((e for e in jr if e[1] == c and isinstance(e[2], int) and e[2] > 0), key=lambda e: e[0]):
+                x = X(t)
+                dy = 0 if x - dernier > 14 else -10 if dy == 0 else 0
+                dernier = x
+                ic = icones.get(quoi)
+                if ic is None:
+                    tmp = pygame.Surface((46, 46), pygame.SRCALPHA)
+                    icone_pouvoir(tmp, quoi, (23, 23), True)
+                    ic = icones[quoi] = pygame.transform.smoothscale(tmp, (20, 20))
+                s.blit(ic, (x - 10, y0 + 2 + dy))
+            for t, camp, quoi in jr:
+                if camp == c and quoi == "charge":      # le chevalier part à l'attaque
+                    x = X(t)
+                    pygame.draw.line(s, (255, 226, 120), (x, y0 + 22), (x, y0 + 44), 2)
+        # bilan
+        y = Hh - 46
+        for c in (0, 1):
+            fm = max(h[1 + c] for h in hist)
+            dm = max(h[3 + c] for h in hist)
+            pr = sum(1 for e in jr if e[1] == c and e[2] == "prise")
+            ra = sum(1 for e in jr if e[1] == c and e[2] == "rase")
+            so = sum(1 for e in jr if e[1] == c and isinstance(e[2], int))
+            txt = (f"{noms[c]} : force max {fm} · {dm} demeures au plus · {pr} demeures prises · {ra} rasées par le chevalier"
+                   f" · {so} sorts · {self.monde.noyes[c]} morts hors des demeures")
+            texte(s, txt, (L // 2, y + c * 20), 13, melange(CAMPS[c][1], (255, 255, 255), .45), centre=True)
+        texte(s, "icônes : sorts lancés   ·   barres : demeures prises   ·   trait doré : un chevalier part à l'attaque",
+              (L // 2, zone.bottom + 22), 11, GRIS, centre=True, ombre=False)
+        return s, zone
 
 _cache_titres = {}
 
