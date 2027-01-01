@@ -92,7 +92,7 @@ def test_sans_ecran(dossier):
     print("après départ du client, l'hôte passe en mode :", ph.mode)
     hote.fermer()
     # serveur pour deux joueurs : deux clients, chacun son camp
-    srv = reseau.Hote("Serveur test", port=47892, annoncer=False, places=2)
+    srv = reseau.Hote("Serveur test", port=47892, annoncer=False, places=2, serveur=True)
     ca, ra = reseau.rejoindre("127.0.0.1", 47892)
     cb, rb = reseau.rejoindre("127.0.0.1", 47892)
     time.sleep(.3)

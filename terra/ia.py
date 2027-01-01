@@ -24,6 +24,7 @@ class IA:
         self.t_sorts = paix + self.rng.uniform(30, 90) / self.agressivite    # marécage, montagne, chevalier, déluge
         self.relie = False            # un chemin à pied mène-t-il à l'ennemi ?
         self.t_relie = 0.0
+        self.cible = None             # à 3 ou 4 peuples : le peuple qu'on vise en priorité
 
     def maj(self, dt):
         m = self.monde
@@ -43,7 +44,9 @@ class IA:
                 m.chevalier(c, 0, 0)
         if self.t_relie <= 0:
             self.t_relie = 4.0
-            self.relie = m.relies()
+            atteints = m.peuples_atteignables(c) - m.elimines
+            self.relie = bool(atteints)
+            self.choisir_cible(atteints)
             riche = m.foi[c] - self.reserve
             if self.niveau != "facile" and riche > 250:     # trop de foi qui dort : on presse l'offensive
                 self.t_attaque = min(self.t_attaque, 8)
@@ -60,6 +63,30 @@ class IA:
             self.t_sorts = self.rng.uniform(50, 100) / self.agressivite
             return
         self.aplanir(mes_hab)
+
+    # ------------------------------------------------------------ cible
+    def choisir_cible(self, atteints):
+        """Le peuple visé : parmi ceux qu'on peut atteindre à pied, le plus faible et le plus proche ;
+        sinon l'île voisine la plus proche (pour y jeter un pont)."""
+        m, c = self.monde, self.camp
+        autres = m.autres(c)
+        if not autres:
+            self.cible = None
+            return
+        moi = m.departs[c]
+        def score(k):
+            d = math.hypot(m.departs[k][0] - moi[0], m.departs[k][1] - moi[1])
+            return m.stats(k)[0] * (1 + d) * (.6 if k in atteints else 1.0) + (0 if k in atteints else 1e6)
+        self.cible = min(autres, key=score)
+
+    def est_cible(self, camp):
+        """Habitation visable : un ennemi ; à 3 ou 4 peuples, de préférence le peuple visé."""
+        return camp != self.camp and (self.cible is None or self.monde.ncamps <= 2 or camp == self.cible)
+
+    def force_des_autres(self):
+        m = self.monde
+        forces = [m.stats(k)[0] for k in m.autres(self.camp)]
+        return max(forces, default=0), sum(forces)
 
     # ------------------------------------------------------------ attaque
     def attaquer(self, mes_hab):
@@ -93,11 +120,13 @@ class IA:
     def foyer_ennemi(self, niveau_min=1):
         """L'habitation ennemie au cœur de la plus forte concentration ennemie."""
         m, c = self.monde, self.camp
-        ennemies = [h for h in m.habitations.values() if h.camp != c and h.niveau >= niveau_min]
+        ennemies = [h for h in m.habitations.values() if self.est_cible(h.camp) and h.niveau >= niveau_min]
+        if not ennemies:
+            ennemies = [h for h in m.habitations.values() if h.camp != c and h.niveau >= niveau_min]
         if not ennemies:
             return None
         return max(ennemies, key=lambda h: sum(g.pop for g in m.habitations.values()
-                                               if g.camp != c and abs(g.i - h.i) <= 3 and abs(g.j - h.j) <= 3))
+                                               if g.camp == h.camp and abs(g.i - h.i) <= 3 and abs(g.j - h.j) <= 3))
 
     def sorts(self, mes_hab):
         m, c = self.monde, self.camp
@@ -116,12 +145,14 @@ class IA:
         # s'éternise, l'avance exigée baisse (de 50 % à 12 min jusqu'à 5 % à 20 min) : la bataille finale tranche
         if libre >= POUVOIRS[ARMAGEDDON][1] + 50 and not m.armageddon:
             exige = max(1.05, 1.5 - max(0.0, m.temps - 720) / 480 * .45)
-            if m.stats(c)[0] > exige * max(1, m.stats(1 - c)[0]) and m.armageddon_(c) is None:
+            fmax, fsomme = self.force_des_autres()
+            moi = m.stats(c)[0]
+            if moi > exige * max(1, fmax) and moi > .8 * fsomme and m.armageddon_(c) is None:
                 return True
         # le déluge (difficile), si l'ennemi vit plus bas que nous
         if self.niveau == "difficile" and libre >= POUVOIRS[DELUGE][1] + 100:
             bas = lambda camp: sum(1 for h in m.habitations.values() if h.camp == camp and m.plate(h.i, h.j) == 1)
-            if bas(1 - c) >= bas(c) + 6 and m.deluge(c) is None:
+            if self.cible is not None and bas(self.cible) >= bas(c) + 6 and m.deluge(c) is None:
                 return True
         cible = self.foyer_ennemi(1)
         if cible is None:
@@ -142,13 +173,14 @@ class IA:
         if m.foi[c] < cout + 60:
             return False
         seuil = 3 if m.foi[c] < 400 else 1
-        grandes = [h for h in m.habitations.values() if h.camp != c and h.niveau >= seuil]
+        grandes = [h for h in m.habitations.values() if self.est_cible(h.camp) and h.niveau >= seuil] or \
+            [h for h in m.habitations.values() if h.camp != c and h.niveau >= seuil]
         if not grandes:
             self.t_seisme = 30
             return False
         # viser le cœur de la plus forte concentration ennemie
         best = max(grandes, key=lambda h: sum(g.pop for g in m.habitations.values()
-                                              if g.camp != c and abs(g.i - h.i) <= 3 and abs(g.j - h.j) <= 3))
+                                              if g.camp == h.camp and abs(g.i - h.i) <= 3 and abs(g.j - h.j) <= 3))
         mes_proches = sum(1 for g in m.habitations.values()
                           if g.camp == c and abs(g.i - best.i) <= 4 and abs(g.j - best.j) <= 4)
         if mes_proches:
@@ -163,13 +195,13 @@ class IA:
         m, c = self.monde, self.camp
         if m.foi[c] < self.reserve + 4:
             return False
-        ennemis = [h for h in m.habitations.values() if h.camp != c]
+        ennemis = [h for h in m.habitations.values() if self.est_cible(h.camp)]
         if ennemis:
             ex = sum(h.i for h in ennemis) / len(ennemis)
             ey = sum(h.j for h in ennemis) / len(ennemis)
         else:
-            from .regles import DEPARTS
-            ex, ey = DEPARTS[1 - c][0] * N, DEPARTS[1 - c][1] * N
+            k = self.cible if self.cible is not None else (m.autres(c) or [1 - c])[0]
+            ex, ey = m.departs[k][0] * N, m.departs[k][1] * N
         meilleurs = []
         inf = m.influence[c]
         for a in range(1, N):

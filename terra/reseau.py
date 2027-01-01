@@ -122,13 +122,16 @@ class Connexion:
 class Hote:
     """Attend les joueurs et annonce la partie sur le réseau local.
 
-    places = 1 : l'hôte joue les bleus, le joueur qui arrive a les rouges.
-    places = 2 : serveur seul (il ne joue pas) ; le 1er arrivé a les bleus, le 2e les rouges."""
+    Hôte qui joue (serveur=False) : il a les bleus, les joueurs qui arrivent ont les rouges, verts, jaunes.
+    Serveur seul (serveur=True, il ne joue pas) : le 1er arrivé a les bleus, le 2e les rouges, etc.
+    places = nombre de joueurs attendus ; on peut lancer avant (l'ordinateur prend les places libres)."""
 
-    def __init__(self, nom="Partie", port=PORT_TCP, annoncer=True, places=1):
+    def __init__(self, nom="Partie", port=PORT_TCP, annoncer=True, places=1, serveur=False):
         self.nom = nom[:40]
         self.port = port
         self.places = places
+        self.serveur = serveur
+        self.inscriptions = True    # on accepte encore des joueurs
         self.liens = []             # [(camp, Connexion)]
         self.connexion = None
         self.erreur = None
@@ -136,7 +139,7 @@ class Hote:
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(("", port))
-        self.srv.listen(2)
+        self.srv.listen(4)
         threading.Thread(target=self._attente, daemon=True).start()
         if annoncer:
             threading.Thread(target=self._annonce, daemon=True).start()
@@ -144,8 +147,16 @@ class Hote:
     def complet(self):
         return len(self.liens) >= self.places
 
+    def clore_inscriptions(self):
+        """La partie commence : plus personne n'entre (les joueurs déjà là restent connectés)."""
+        self.inscriptions = False
+        try:
+            self.srv.close()
+        except OSError:
+            pass
+
     def _attente(self):
-        while self.actif and not self.complet():
+        while self.actif and self.inscriptions and not self.complet():
             try:
                 sock, adr = self.srv.accept()
             except OSError:
@@ -160,12 +171,16 @@ class Hote:
                     _envoyer(sock, {"t": "refus", "raison": "versions du jeu différentes"})
                     sock.close()
                     continue
-                camp = 1 if self.places == 1 else len(self.liens)
+                if not self.inscriptions or self.complet():
+                    _envoyer(sock, {"t": "refus", "raison": "la partie a déjà commencé"})
+                    sock.close()
+                    continue
+                camp = len(self.liens) + (0 if self.serveur else 1)
                 _envoyer(sock, {"t": "bienvenue", "camp": camp, "nom": self.nom})
                 self.adresse_client = adr[0]
                 conn = Connexion(sock)
                 self.liens.append((camp, conn))
-                if self.places == 1:
+                if self.connexion is None and not self.serveur:
                     self.connexion = conn
             except Exception:
                 sock.close()
@@ -173,8 +188,8 @@ class Hote:
     def _annonce(self):
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         u.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        while self.actif and not self.complet():
-            nom = self.nom if self.places == 1 else f"{self.nom} ({len(self.liens)}/2 joueurs)"
+        while self.actif and self.inscriptions and not self.complet():
+            nom = self.nom if self.places == 1 and not self.serveur else f"{self.nom} ({len(self.liens)}/{self.places} joueurs)"
             msg = json.dumps({"jeu": SIGNATURE, "v": VERSION_PROTO, "nom": nom[:40], "port": self.port}).encode()
             for dest in ("255.255.255.255", "127.255.255.255"):
                 try:

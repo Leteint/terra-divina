@@ -6,7 +6,7 @@ from .regles import (N, MAXH, COUT_CASE, FOI_DEPART, FOI_PAR_HABITANT, CROISSANC
                      VITESSE_FIDELE, USURE_DEHORS, USURE_EAU, SEUIL_REFUGE, RAYON_REFUGE, MAX_FIDELES, NIVEAUX, POUVOIRS, SEISME, APPEL,
                      MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, FORCE_NIVEAU, CROISSANCE_NIVEAU, COTE_EMPRISE, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
                      RAYON_SEISME, DUREE_APPEL, DUREE_RASSEMBLEMENT, INFLUENCE_HAB, INFLUENCE_FIDELE,
-                     DEPARTS, CAMPS, clamp)
+                     DEPARTS, CAMPS, MAX_CAMPS, NOMS_PEUPLES, iles, clamp)
 
 NV = N + 1          # nombre de sommets par côté
 CODES_MODE = {"libre": "l", "appel": "a", "assaut": "s", "chevalier": "c", "armageddon": "g", "refuge": "r", "garde": "k", "rejoindre": "j"}
@@ -76,6 +76,10 @@ class Monde:
     def __init__(self, graine=None, camps=2, generer=True, influence=True):
         self.rng = random.Random(graine)
         self.ncamps = camps
+        self.iles = iles(camps)                 # toutes les îles de la carte
+        self.departs = self.iles[:max(1, camps)]   # l'île de chaque peuple
+        self.elimines = set()                   # peuples disparus (à 3 ou 4, la partie continue sans eux)
+        self.max_fideles = MAX_FIDELES if camps <= 2 else int(MAX_FIDELES * 2 / camps) + 10
         self.limite_influence = influence
         self.h = [[0] * NV for _ in range(NV)]
         self.habitations = {}
@@ -86,22 +90,22 @@ class Monde:
         self.champ = None                       # distance (en cases) de chaque case au centre de l'arène
         self.t_champ = 0.0
         self.fideles = []
-        self.foi = [FOI_DEPART, FOI_DEPART]
-        self.noyes = [0, 0]
+        self.foi = [FOI_DEPART] * MAX_CAMPS
+        self.noyes = [0] * MAX_CAMPS
         self.gagnant = None
         # rétrospective de fin de partie : [temps, force bleus, force rouges, demeures bleues, demeures rouges]
         # toutes les 5 s, et journal des coups portés : [temps, camp, quoi] (quoi = n° de pouvoir, "prise", "rase")
         self.historique = []
         self.journal = []
         self.t_hist = 0.0
-        self.ralliement = [None, None]          # [x, y, temps restant]
-        self._chev = [(None, None), (None, None)]
-        self.rassemblement = [None, None]       # chevalier en formation : [x, y, temps restant, id du chevalier ou -1]
+        self.ralliement = [None] * MAX_CAMPS    # [x, y, temps restant]
+        self._chev = [(None, None)] * MAX_CAMPS
+        self.rassemblement = [None] * MAX_CAMPS  # chevalier en formation : [x, y, temps restant, id du chevalier ou -1]
         self.version = 0                        # change à chaque modification du relief
         self.sales = set()                      # sommets modifiés depuis le dernier dessin
         self.effets = []                        # (type, x, y, camp) pour l'affichage
         self.evenements = []                    # (camp destinataire ou -1, texte)
-        self.influence = [bytearray(NV * NV), bytearray(NV * NV)]
+        self.influence = [bytearray(NV * NV) for _ in range(MAX_CAMPS)]
         self.t_influence = 0.0
         self.temps = 0.0
         self._id = 1
@@ -123,9 +127,8 @@ class Monde:
                    r.uniform(2.5, 7), r.uniform(1.5, 5.5)) for _ in range(int((28 if self.ncamps < 2 else 46) * e * e))]
         bosses += [(r.uniform(N * .3, N * .7), r.uniform(N * .3, N * .7),
                     r.uniform(9, 15) * e, r.uniform(1, 2)) for _ in range(4)]
-        for c in range(self.ncamps):            # une terre accueillante à chaque point de départ
-            fx, fy = DEPARTS[c]
-            bosses.append((fx * N, fy * N, 6.5 * e, 3.2 if self.ncamps < 2 else 2.0))
+        for fx, fy in self.iles:                # une terre accueillante à chaque point de départ
+            bosses.append((fx * N, fy * N, (6.5 if len(self.iles) <= 2 else 5.5) * e, 3.2 if self.ncamps < 2 else 2.0))
         brut = [[0.0] * NV for _ in range(NV)]
         for i in range(NV):
             for j in range(NV):
@@ -133,15 +136,18 @@ class Monde:
                 for (cx, cy, rad, amp) in bosses:
                     d2 = (i - cx) ** 2 + (j - cy) ** 2
                     v += amp * math.exp(-d2 / (2 * rad * rad))
-                if self.ncamps > 1:             # duel : deux îles séparées par un bras de mer
-                    dc = min(self.distance_ile(i, j, c) for c in range(2))
+                if self.ncamps > 1:             # une île par peuple, séparées par des bras de mer
+                    dc = min(self.distance_ile(i, j, k) for k in range(len(self.iles)))
                 else:
                     dc = max(abs(i - N / 2), abs(j - N / 2)) / (N * .5) * .55 + \
                         math.hypot(i - N / 2, j - N / 2) / (N * .5) * .45
                 v *= max(0.0, 1 - dc ** 2.4)
                 brut[i][j] = v + r.uniform(-.25, .25)
-        if self.ncamps > 1:                     # duel : île symétrique (demi-tour), équitable pour les deux camps
+        if len(self.iles) == 2:                 # duel : île symétrique (demi-tour), équitable pour les deux camps
             brut = [[(brut[i][j] + brut[N - i][N - j]) / 2 for j in range(NV)] for i in range(NV)]
+        elif len(self.iles) == 4:               # 3 ou 4 peuples : carte symétrique par quart de tour
+            brut = [[(brut[i][j] + brut[N - j][i] + brut[N - i][N - j] + brut[j][N - i]) / 4 for j in range(NV)]
+                    for i in range(NV)]
         vmax = max(max(l) for l in brut) or 1.0
         for i in range(NV):
             for j in range(NV):
@@ -153,13 +159,25 @@ class Monde:
         self.version += 1
         self.sales = None                       # None = tout redessiner
 
-    @staticmethod
-    def distance_ile(i, j, camp):
-        """0 au centre de l'île du camp, 1 sur son rivage (ellipse allongée en travers de la diagonale)."""
-        cx, cy = DEPARTS[camp][0] * N, DEPARTS[camp][1] * N
-        u = ((i - cx) + (j - cy)) / 1.4142          # vers l'autre île
-        v = ((i - cx) - (j - cy)) / 1.4142          # en travers
-        return math.hypot(u / (N * .265), v / (N * .36))
+    def distance_ile(self, i, j, k):
+        """0 au centre de l'île k, 1 sur son rivage (ellipse allongée en travers de la direction du centre)."""
+        fx, fy = self.iles[k]
+        cx, cy = fx * N, fy * N
+        dx, dy = .5 - fx, .5 - fy                   # vers le centre de la carte
+        n = math.hypot(dx, dy) or 1
+        dx, dy = dx / n, dy / n
+        u = (i - cx) * dx + (j - cy) * dy
+        v = -(i - cx) * dy + (j - cy) * dx
+        ru, rv = (.265, .36) if len(self.iles) <= 2 else (.215, .2)
+        return math.hypot(u / (N * ru), v / (N * rv))
+
+    def autres(self, camp):
+        """Les autres peuples encore en jeu."""
+        return [c for c in range(self.ncamps) if c != camp and c not in self.elimines]
+
+    def annoncer_autres(self, camp, txt):
+        for c in self.autres(camp):
+            self.evenements.append((c, txt))
 
     def voisins(self, i, j):
         for di in (-1, 0, 1):
@@ -292,8 +310,9 @@ class Monde:
             self.journal.append([round(self.temps, 1), camp, quoi])
 
     def noter_historique(self):
-        s0, s1 = self.stats(0), self.stats(1)
-        self.historique.append([round(self.temps, 1), s0[0], s1[0], s0[1], s1[1]])
+        """[temps, force de chaque peuple..., demeures de chaque peuple...]"""
+        st = [self.stats(c) for c in range(self.ncamps)]
+        self.historique.append([round(self.temps, 1)] + [s[0] for s in st] + [s[1] for s in st])
 
     def retrospective(self):
         return {"hist": self.historique[-800:], "jr": self.journal[-4000:]}
@@ -398,7 +417,7 @@ class Monde:
         self.noter(camp, "charge")
         self.effets.append(("prise", ch.x, ch.y, camp))
         self.evenements.append((camp, f"Le chevalier de force {ch.pop} part au combat !"))
-        self.evenements.append((1 - camp, "Un chevalier ennemi est en marche !"))
+        self.annoncer_autres(camp, "Un chevalier ennemi est en marche !")
 
     def deluge(self, camp, i=0, j=0):
         """Les eaux montent : tout le relief descend d'un niveau."""
@@ -431,8 +450,7 @@ class Monde:
                 if not (0 < a < N and 0 < b < N):
                     continue
                 dans_arene = math.hypot(a - c, b - c) <= 6
-                u = (a - b) / 1.4142                # écart à la diagonale qui relie les deux îles
-                chaussee = abs(u) <= 1.6 and min(DEPARTS[0][0], DEPARTS[1][0]) * N - 4 <= (a + b) / 2 <= max(DEPARTS[0][0], DEPARTS[1][0]) * N + 4
+                chaussee = any(self.pres_du_segment(a, b, fx * N, fy * N, c, c, 1.6) for fx, fy in self.iles)
                 if (dans_arene or chaussee) and self.h[a][b] == 0:
                     self.h[a][b] = 1
         self.marais = {m for m in self.marais if math.hypot(m[0] - c, m[1] - c) > 7}
@@ -445,13 +463,20 @@ class Monde:
         self._occ = None
         for f in self.fideles:
             f.mode, f.cible, f.assaut, f.chemin = "armageddon", None, None, None
-        self.ralliement = [None, None]
-        self.rassemblement = [None, None]
+        self.ralliement = [None] * MAX_CAMPS
+        self.rassemblement = [None] * MAX_CAMPS
         self.armageddon = True
         self.champ = None
         self.effets.append(("armageddon", c, c, camp))
         self.evenements.append((-1, "ARMAGEDDON ! Tous les peuples marchent vers la bataille finale"))
         return None
+
+    @staticmethod
+    def pres_du_segment(a, b, x0, y0, x1, y1, r):
+        dx, dy = x1 - x0, y1 - y0
+        L = dx * dx + dy * dy or 1
+        t = clamp(((a - x0) * dx + (b - y0) * dy) / L, 0, 1)
+        return math.hypot(a - x0 - t * dx, b - y0 - t * dy) <= r
 
     def calculer_champ(self):
         """Distance à pied de chaque case au centre de l'arène (on suit la pente vers 0)."""
@@ -518,7 +543,7 @@ class Monde:
         self.effets.append(("seisme", i, j, camp))
         self.noter(camp, SEISME)
         self.evenements.append((camp, "Séisme !"))
-        self.evenements.append((1 - camp, "Un séisme frappe la terre !"))
+        self.annoncer_autres(camp, "Un séisme frappe la terre !")
         self.verifier_habitations()
         return None
 
@@ -654,29 +679,35 @@ class Monde:
         return (a * (1 - fx) * (1 - fy) + b * fx * (1 - fy)
                 + c * fx * fy + d * (1 - fx) * fy)
 
-    def relies(self):
-        """True si un chemin à pied (sans eau) relie une habitation bleue à une habitation rouge."""
+    def relies(self, camp=0, autre=None):
+        """True si un chemin à pied (sans eau) relie une habitation du camp à une habitation de `autre`
+        (par défaut : de n'importe quel autre peuple)."""
+        return bool(self.peuples_atteignables(camp) & ({autre} if autre is not None else set(range(MAX_CAMPS))))
+
+    def peuples_atteignables(self, camp):
+        """Peuples dont une habitation est reliée à pied à une habitation du camp."""
         hb = self.habitations
-        depart = [(h.i, h.j) for h in hb.values() if h.camp == 0]
-        but = {(h.i, h.j) for h in hb.values() if h.camp == 1}
-        if not depart or not but:
-            return False
+        depart = [(h.i, h.j) for h in hb.values() if h.camp == camp]
+        buts = {(h.i, h.j): h.camp for h in hb.values() if h.camp != camp}
+        trouves = set()
+        if not depart or not buts:
+            return trouves
         vus = set(depart)
         pile = list(depart)
         while pile:
             i, j = pile.pop()
-            if (i, j) in but:
-                return True
+            if (i, j) in buts:
+                trouves.add(buts[(i, j)])
             for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1), (i + 1, j + 1), (i - 1, j - 1),
                          (i + 1, j - 1), (i - 1, j + 1)):
                 if (a, b) not in vus and 0 <= a < N and 0 <= b < N and not self.eau(a, b):
                     vus.add((a, b))
                     pile.append((a, b))
-        return False
+        return trouves
 
     # ------------------------------------------------------------ territoire
     def calculer_influence(self):
-        for c in range(2):
+        for c in range(MAX_CAMPS):
             g = self.influence[c]
             g[:] = bytes(NV * NV)
         tampons = [(h.camp, h.i, h.j, INFLUENCE_HAB + h.niveau) for h in self.habitations.values()]
@@ -691,7 +722,7 @@ class Monde:
 
     # ------------------------------------------------------------ population
     def semer_fideles(self, camp, n):
-        fx, fy = DEPARTS[camp] if self.ncamps > 1 else (.5, .5)
+        fx, fy = self.departs[camp] if self.ncamps > 1 else (.5, .5)
         essais = 0
         while n and essais < 8000:
             essais += 1
@@ -1196,7 +1227,7 @@ class Monde:
         self.fideles = [f for f in self.fideles if self.maj_fidele(f, dt)]
         if self.ncamps > 1:
             self.melees(dt)
-        nb = [0, 0]
+        nb = [0] * MAX_CAMPS
         for f in self.fideles:
             nb[f.camp] += 1
         for (i, j), hab in list(self.habitations.items()):
@@ -1208,14 +1239,14 @@ class Monde:
                 if hab.pop < cap:
                     hab.pop += 1
                 # pleine : la moitié part fonder ailleurs (ou combattre un voisin ennemi)
-                if hab.pop >= cap and nb[hab.camp] < MAX_FIDELES and (
+                if hab.pop >= cap and nb[hab.camp] < self.max_fideles and (
                         self.place_libre(i, j) or self.ennemi_proche(hab.camp, i + .5, j + .5, 8)):
                     partants = max(1, cap // 2)
                     hab.pop -= partants
                     nb[hab.camp] += 1
                     self.liberer(i, j, partants * FORCE_NIVEAU[hab.niveau], hab.camp)
             self.foi[hab.camp] += hab.pop * FOI_PAR_HABITANT * dt
-        for c in range(2):
+        for c in range(MAX_CAMPS):
             r = self.ralliement[c]
             if r is not None:
                 r[2] -= dt
@@ -1236,12 +1267,16 @@ class Monde:
                 self.t_hist = 5.0
                 self.noter_historique()
         if self.ncamps > 1 and self.gagnant is None and self.temps > 2:
-            pops = [self.stats(c)[0] for c in range(2)]
-            for c in range(2):
-                if pops[c] == 0:
-                    self.gagnant = 1 - c
-                    self.noter_historique()
+            for c in range(self.ncamps):
+                if c not in self.elimines and self.stats(c)[0] == 0:
+                    self.elimines.add(c)
+                    self.noter(c, "elimine")
                     self.evenements.append((-1, f"Le peuple {CAMPS[c][0].lower()} a disparu"))
+                    self.ralliement[c] = self.rassemblement[c] = None
+            vivants = [c for c in range(self.ncamps) if c not in self.elimines]
+            if len(vivants) <= 1:
+                self.gagnant = vivants[0] if vivants else 0
+                self.noter_historique()
 
     def stats(self, camp):
         """(force totale du peuple, nombre d'habitations, groupes en route)."""
@@ -1269,6 +1304,7 @@ class Monde:
                     for f in self.fideles],
             "mar": [a * N + b for (a, b) in self.marais],
             "nc": self.ncamps,
+            "elim": sorted(self.elimines),
             "tps": round(self.temps, 1),
             "inf": self.limite_influence,
             "arm": self.armageddon,
@@ -1280,15 +1316,19 @@ class Monde:
 
     def charger_etat(self, d):
         """Côté client : remplace l'état local par celui reçu de l'hôte."""
-        self.foi = [float(v) for v in d["foi"]]
-        self.noyes = [int(v) for v in d["noy"]]
+        self.foi = ([float(v) for v in d["foi"]] + [0.0] * MAX_CAMPS)[:MAX_CAMPS]
+        self.noyes = ([int(v) for v in d["noy"]] + [0] * MAX_CAMPS)[:MAX_CAMPS]
         self.gagnant = d["gag"]
-        self.ncamps = int(d["nc"])
+        nc = int(clamp(int(d["nc"]), 1, MAX_CAMPS))
+        if nc != self.ncamps:
+            self.ncamps, self.iles = nc, iles(nc)
+            self.departs = self.iles[:nc]
+        self.elimines = {int(c) for c in d.get("elim", []) if 0 <= int(c) < MAX_CAMPS}
         self.temps = float(d.get("tps", self.temps))
         self.limite_influence = bool(d["inf"])
         self.armageddon = bool(d.get("arm"))
-        self.ralliement = [None if r is None else list(r) for r in d["ral"]]
-        self.rassemblement = [None if r is None else list(r) for r in d.get("ras", [None, None])]
+        self.ralliement = ([None if r is None else list(r) for r in d["ral"]] + [None] * MAX_CAMPS)[:MAX_CAMPS]
+        self.rassemblement = ([None if r is None else list(r) for r in d.get("ras", [])] + [None] * MAX_CAMPS)[:MAX_CAMPS]
         if "h" in d and len(d["h"]) == NV * NV:
             s = d["h"]
             for i in range(NV):
@@ -1302,7 +1342,7 @@ class Monde:
         self.habitations = {}
         self._occ = None
         for i, j, pop, niv, camp in d["hab"]:
-            hab = Habitation(int(i), int(j), int(pop), int(camp) & 1)
+            hab = Habitation(int(i), int(j), int(pop), int(clamp(int(camp), 0, MAX_CAMPS - 1)))
             hab.niveau = int(clamp(niv, 0, len(NIVEAUX) - 1))
             self.habitations[(hab.i, hab.j)] = hab
         self.fideles = []
@@ -1314,7 +1354,7 @@ class Monde:
             self.version += 1
         modes = {v: k for k, v in CODES_MODE.items()}
         for k, x, y, p, c, a, duel, *reste in d["fid"]:
-            f = Fidele(int(k), float(x), float(y), int(p), int(c) & 1, modes.get(str(a)[:1], "libre"))
+            f = Fidele(int(k), float(x), float(y), int(p), int(clamp(int(c), 0, MAX_CAMPS - 1)), modes.get(str(a)[:1], "libre"))
             f.duel = -1 if duel else None
             f.vie = clamp(float(reste[0]), 0, 1) if reste else 1.0
             self.fideles.append(f)

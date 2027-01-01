@@ -8,7 +8,7 @@ Un « god game » original, en Python. Vous êtes un dieu : vous modelez la terr
 
 ## En bref
 
-- **Deux îles, un bras de mer** : élevez la terre dans la mer pour jeter un pont vers l'ennemi (l'ordinateur sait le faire aussi).
+- **De 2 à 4 peuples**, chacun sur son île : élevez la terre dans la mer pour jeter un pont vers l'ennemi (l'ordinateur sait le faire aussi). À 3 ou 4, c'est chacun pour soi : un peuple qui perd tous ses habitants est éliminé (son joueur regarde la suite), le dernier en vie l'emporte. Chaque place est tenue par un joueur ou par l'ordinateur.
 - **Cinq rangs de fidèles**, selon leur force : vagabond, paysan, milicien, chevalier, prince. Survolez-les pour voir leur jauge de force. Deux ennemis qui se croisent se battent en duel, coup après coup.
 - **Cinq niveaux d'habitations**, de la tente au château : plus la terrasse plate est grande, plus la maison grandit.
 - **Huit pouvoirs**, chacun à prix fixe en foi : modeler la terre, séisme, appel aux armes, marécage, montagne, chevalier, déluge et Armageddon.
@@ -31,7 +31,7 @@ Un « god game » original, en Python. Vous êtes un dieu : vous modelez la terr
 
 Au premier lancement sur un PC, le lanceur installe `pygame-ce` dans un dossier `.venv` à côté du jeu. Il faut une connexion internet une seule fois, pour ce téléchargement. Ensuite, le jeu fonctionne hors ligne.
 
-## Jouer à deux sur le réseau local
+## Jouer à plusieurs sur le réseau local
 
 1. Copier le dossier du jeu sur les deux PC, sans le sous-dossier `.venv`.
 2. PC 1 : **Partie en réseau local → Héberger une partie**. Ce joueur a les bleus.
@@ -49,7 +49,13 @@ Avec Tailscale, on peut aussi jouer entre deux sites : il suffit de taper l'adre
 
 Si un joueur se déconnecte, l'ordinateur prend sa place.
 
-**Serveur pour deux joueurs** : un PC choisit **Partie en réseau local → Serveur pour deux joueurs**. Il fait tourner la partie sans y jouer (on peut la regarder à l'écran), et deux appareils la rejoignent, par exemple deux téléphones : le premier arrivé a les bleus, le second les rouges.
+**Nombre de peuples** : dans **Partie en réseau local**, le premier bouton choisit 2, 3 ou 4 peuples (bleus, rouges, verts, jaunes). Contre l'ordinateur, la page **Jouer contre l'ordinateur** choisit de même 1, 2 ou 3 dieux rivaux.
+
+**Héberger** : l'hôte joue les bleus ; les joueurs qui arrivent ont les rouges, puis les verts, puis les jaunes. La partie démarre seule quand toutes les places sont prises, ou plus tôt avec **Lancer la partie maintenant** : l'ordinateur prend alors les places libres.
+
+**Serveur** : un PC choisit **Partie en réseau local → Serveur pour N joueurs**. Il fait tourner la partie sans y jouer (on peut la regarder à l'écran), et les appareils la rejoignent, par exemple des téléphones : le premier arrivé a les bleus, le deuxième les rouges, etc.
+
+Si un joueur quitte la partie, l'ordinateur prend sa place.
 
 ## Commandes
 

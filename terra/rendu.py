@@ -455,8 +455,9 @@ class Rendu:
         self.secousse = 0.0
         self.anneaux = []               # (x, y, rayon max, vie, durée, couleur)
         self.cache_hab = {}
-        self.fideles_img = [[[convertir(i) for i in rang] for rang in sprites_fidele(c)] for c in (0, 1)]
-        self.fideles_miroir = [[pygame.transform.flip(i, True, False) for i in rang[4:]] for rang in self.fideles_img[1]]
+        self.fideles_img = [[[convertir(i) for i in rang] for rang in sprites_fidele(c)] for c in range(len(CAMPS))]
+        self.fideles_miroir = [[[pygame.transform.flip(i, True, False) for i in rang[4:]] for rang in camp]
+                               for camp in self.fideles_img]
         arbres, rochers = sprites_arbres()
         self.img_arbres = [convertir(i) for i in arbres]
         self.img_rochers = [convertir(i) for i in rochers]
@@ -1015,7 +1016,8 @@ class Rendu:
         for f in monde.fideles:
             x, y = positions.get(f.id, (f.x, f.y)) if positions else (f.x, f.y)
             objets.append((x + y, 2, f, x, y))
-        for c in range(2):
+        par_id = {f.id: f for f in monde.fideles if f.duel is not None}
+        for c in range(len(CAMPS)):
             r = monde.ralliement[c]
             if r is not None:
                 objets.append((r[0] + r[1], 3, c, r[0], r[1]))
@@ -1073,8 +1075,10 @@ class Rendu:
                 imgs = self.fideles_img[o.camp][rang]
                 if o.duel is not None:          # combat : on lève l'arme, on frappe
                     k = 4 + int(t * 6 + o.phase) % 2
-                    img = imgs[k] if o.camp == 0 else self.fideles_miroir[rang][k - 4]
-                    blit(img, (sx - 10 + (2 if o.camp else -2), sy - 28))
+                    adv = par_id.get(o.duel)        # on fait face à son adversaire
+                    droite = (adv.x - adv.y > o.x - o.y) if adv is not None else o.camp % 2 == 0
+                    img = imgs[k] if droite else self.fideles_miroir[o.camp][rang][k - 4]
+                    blit(img, (sx - 10 + (-2 if droite else 2), sy - 28))
                 else:
                     k = int(t * 8 + o.phase) % 4 if o.pause <= 0 or positions else 0
                     blit(imgs[k], (sx - 10, sy - 28))

@@ -68,13 +68,28 @@ INFLUENCE_FIDELE = 3        # ... et autour d'un fidèle en route
 CAMPS = [  # (nom, couleur principale, couleur sombre, couleur de toit)
     ("Bleu", (66, 118, 236), (34, 60, 140), (70, 92, 150)),
     ("Rouge", (222, 64, 52), (120, 30, 26), (172, 62, 44)),
+    ("Vert", (70, 178, 82), (30, 92, 40), (64, 128, 70)),
+    ("Jaune", (236, 196, 56), (140, 104, 20), (184, 146, 52)),
 ]
-DEPARTS = [(.28, .28), (.72, .72)]   # centres des deux îles (fraction de la carte)
+MAX_CAMPS = len(CAMPS)
+NOMS_PEUPLES = ["bleus", "rouges", "verts", "jaunes"]
+
+
+def iles(ncamps):
+    """Centres des îles (fraction de la carte) : 2 îles en duel, 4 îles de 3 à 4 peuples (à 3, une île reste libre)."""
+    if ncamps <= 1:
+        return [(.5, .5)]
+    if ncamps == 2:
+        return [(.28, .28), (.72, .72)]
+    return [(.27, .27), (.73, .73), (.27, .73), (.73, .27)]
+
+
+DEPARTS = iles(2)          # compatibilité : départs du duel
 
 # ---------------------------------------------------------------- réseau local
 PORT_TCP = 47810
 PORT_UDP = 47811            # annonce des parties sur le réseau local
-VERSION_PROTO = 7
+VERSION_PROTO = 8
 CADENCE_RESEAU = 1 / 15     # l'hôte envoie l'état du monde 15 fois par seconde
 
 
