@@ -872,6 +872,9 @@ class Rendu:
             r = monde.ralliement[c]
             if r is not None:
                 objets.append((r[0] + r[1], 3, c, r[0], r[1]))
+            r = monde.rassemblement[c]
+            if r is not None:
+                objets.append((r[0] + r[1] - .01, 4, c, r[0], r[1]))
         objets.sort(key=lambda o: o[0])
         alt = monde.altitude
         blit = s.blit
@@ -888,7 +891,7 @@ class Rendu:
                 blit(img, (sx + dx, sy + dy))
             elif typ == 2:
                 rang = rang_force(o.pop)
-                if o.mode == "chevalier":
+                if o.mode in ("chevalier", "garde"):
                     rang = max(rang, 3)
                     a = .5 + .5 * math.sin(t * 5 + o.phase)
                     pygame.draw.ellipse(s, melange((255, 214, 90), (255, 255, 255), a), (sx - 12, sy - 4, 24, 9), 2)
@@ -911,9 +914,16 @@ class Rendu:
                     pygame.draw.rect(s, col, (int(sx - w / 2), yv, max(1, int(w * o.vie)), 2))
                 if o.id == selection:
                     self.jauge(s, sx, sy - 40 - rang, o.pop, o.camp)
-                elif zoom >= 1.5 and o.pop >= 7:
+                elif o.mode == "garde" or (zoom >= 1.5 and o.pop >= 7):
                     ch = self.chiffre(o.pop)
                     blit(ch, (sx - ch.get_width() // 2, sy - 40 - rang))
+            elif typ == 4:                  # point de rassemblement du chevalier : épée plantée, cercle qui pulse
+                coul = CAMPS[o][1]
+                a = .5 + .5 * math.sin(t * 4)
+                rr = 14 + 4 * a
+                pygame.draw.ellipse(s, melange(coul, (255, 230, 140), a), (sx - rr, sy - rr * .5, 2 * rr, rr), 2)
+                ligne(s, (236, 236, 250), (sx + 9, sy - 2), (sx + 9, sy - 24), 2)
+                ligne(s, (236, 192, 70), (sx + 4, sy - 17), (sx + 14, sy - 17), 2)
             else:                           # drapeau de ralliement
                 coul, sombre = CAMPS[o][1], CAMPS[o][2]
                 ligne(s, (70, 50, 34), (sx, sy), (sx, sy - 34), 2)

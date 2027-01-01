@@ -59,6 +59,7 @@ RAYON_MARAIS = 2            # rayon de la zone de marais (en cases)
 RAYON_MONTAGNE = 3
 HAUTEUR_MONTAGNE = 4        # niveaux ajoutés au sommet de la montagne
 RAYON_SEISME = 3
+DUREE_RASSEMBLEMENT = 45.0  # durée maximale du rassemblement du chevalier (on peut y mettre fin avant)
 DUREE_APPEL = 30.0          # secondes pendant lesquelles le drapeau de ralliement reste planté
 
 INFLUENCE_HAB = 4           # rayon d'action du dieu autour d'une habitation (+ son niveau)
@@ -73,7 +74,7 @@ DEPARTS = [(.28, .28), (.72, .72)]   # centres des deux îles (fraction de la ca
 # ---------------------------------------------------------------- réseau local
 PORT_TCP = 47810
 PORT_UDP = 47811            # annonce des parties sur le réseau local
-VERSION_PROTO = 6
+VERSION_PROTO = 7
 CADENCE_RESEAU = 1 / 15     # l'hôte envoie l'état du monde 15 fois par seconde
 
 

@@ -5,11 +5,11 @@ import random
 from .regles import (N, MAXH, COUT_CASE, FOI_DEPART, FOI_PAR_HABITANT, CROISSANCE,
                      VITESSE_FIDELE, USURE_DEHORS, USURE_EAU, SEUIL_REFUGE, RAYON_REFUGE, MAX_FIDELES, NIVEAUX, POUVOIRS, SEISME, APPEL,
                      MARAIS, MONTAGNE, CHEVALIER, DELUGE, ARMAGEDDON, FORCE_NIVEAU, CROISSANCE_NIVEAU, COTE_EMPRISE, RAYON_MARAIS, RAYON_MONTAGNE, HAUTEUR_MONTAGNE,
-                     RAYON_SEISME, DUREE_APPEL, INFLUENCE_HAB, INFLUENCE_FIDELE,
+                     RAYON_SEISME, DUREE_APPEL, DUREE_RASSEMBLEMENT, INFLUENCE_HAB, INFLUENCE_FIDELE,
                      DEPARTS, CAMPS, clamp)
 
 NV = N + 1          # nombre de sommets par côté
-CODES_MODE = {"libre": "l", "appel": "a", "assaut": "s", "chevalier": "c", "armageddon": "g", "refuge": "r"}
+CODES_MODE = {"libre": "l", "appel": "a", "assaut": "s", "chevalier": "c", "armageddon": "g", "refuge": "r", "garde": "k", "rejoindre": "j"}
 
 
 ARMEE = 120        # au-delà de cette force, un groupe ne bâtit plus : il part conquérir
@@ -62,7 +62,9 @@ class Fidele:
         self.cible = None
         self.pause = 0.0
         self.phase = (ident * 2.399) % 6.283
-        self.mode = mode          # "libre", "appel" (rejoint le drapeau), "assaut", "chevalier" ou "refuge" (rentre se reposer)
+        # "libre", "appel" (rejoint le drapeau), "assaut", "refuge" (rentre se reposer), "garde" (chevalier
+        # qui attend au point de rassemblement), "rejoindre" (marche vers lui) ou "chevalier" (à l'attaque)
+        self.mode = mode
         self.assaut = None        # habitation visée (i, j)
         self.duel = None          # id de l'adversaire pendant un combat
         self.t_coup = 0.0
@@ -88,6 +90,8 @@ class Monde:
         self.noyes = [0, 0]
         self.gagnant = None
         self.ralliement = [None, None]          # [x, y, temps restant]
+        self._chev = [(None, None), (None, None)]
+        self.rassemblement = [None, None]       # chevalier en formation : [x, y, temps restant, id du chevalier ou -1]
         self.version = 0                        # change à chaque modification du relief
         self.sales = set()                      # sommets modifiés depuis le dernier dessin
         self.effets = []                        # (type, x, y, camp) pour l'affichage
@@ -326,36 +330,56 @@ class Monde:
         return None
 
     def chevalier(self, camp, i, j):
-        """Tous les fidèles en route du camp s'unissent en un chevalier, qui part combattre l'ennemi."""
+        """Chevalier, en deux temps. 1) On choisit un point de rassemblement : tant que le sort est actif,
+        tous les fidèles du camp qui sont dehors y marchent et s'unissent en un chevalier, de plus en plus fort.
+        2) Relancer le sort (gratuit) ou attendre la fin du temps : le rassemblement cesse, le chevalier attaque."""
+        if self.gagnant is not None:
+            return "La partie est finie"
+        if self.armageddon:
+            return "L'Armageddon a commencé : plus aucun pouvoir"
+        if self.rassemblement[camp] is not None:
+            self.fin_rassemblement(camp)
+            return None
         i, j = int(clamp(i, 0, N - 1)), int(clamp(j, 0, N - 1))
         if self.eau(i, j) or (i, j) in self.marais:
             return "Choisissez la terre ferme pour le chevalier"
         if not self.peut_agir(camp, i, j):
             return "Le chevalier se lève sur votre territoire"
-        miens = [f for f in self.fideles if f.camp == camp and f.mode != "chevalier"]
-        maison = min((h for h in self.habitations.values() if h.camp == camp and h.pop >= 2
-                      and math.hypot(h.i - i, h.j - j) <= 8),
-                     key=lambda h: math.hypot(h.i - i, h.j - j), default=None)
-        renfort = maison.pop // 2 if maison else 0
-        force = sum(f.pop for f in miens) + renfort * (FORCE_NIVEAU[maison.niveau] if maison else 1)
-        if force < 2:
-            return "Pas assez de fidèles ici pour former un chevalier"
         err = self.payer(camp, CHEVALIER)
         if err:
             return err
-        if maison:
-            maison.pop -= renfort
-        ids = {f.id for f in miens}
-        self.fideles = [f for f in self.fideles if f.id not in ids]
-        for f in miens:
-            self.effets.append(("rallie", f.x, f.y, camp))
-        ch = Fidele(self.nouvel_id(), i + .5, j + .5, force, camp, "chevalier")
-        ch.pause = 1.0
-        self.fideles.append(ch)
+        self.rassemblement[camp] = [i + .5, j + .5, DUREE_RASSEMBLEMENT, -1]
+        for f in self.fideles:
+            if f.camp == camp and f.mode not in ("chevalier", "garde", "armageddon"):
+                f.mode, f.cible, f.assaut, f.chemin = "rejoindre", None, None, None
         self.effets.append(("prise", i + .5, j + .5, camp))
-        self.evenements.append((camp, f"Un chevalier de force {force} se lève et part au combat !"))
-        self.evenements.append((1 - camp, "Un chevalier ennemi est en marche !"))
+        self.evenements.append((camp, "Rassemblement : vos fidèles rejoignent le chevalier (relancez le sort pour l'envoyer au combat)"))
         return None
+
+    def chevalier_de(self, camp):
+        r = self.rassemblement[camp]
+        if r is None or r[3] < 0:
+            return None
+        cle = (r[3], self.temps)                 # cherché une fois par pas de simulation, pas par fidèle
+        if self._chev[camp][0] != cle:
+            self._chev[camp] = (cle, next((f for f in self.fideles if f.id == r[3] and f.pop > 0), None))
+        ch = self._chev[camp][1]
+        return ch if ch is not None and ch.pop > 0 else None
+
+    def fin_rassemblement(self, camp):
+        """Le rassemblement cesse : les fidèles reprennent leur vie, le chevalier part au combat."""
+        ch = self.chevalier_de(camp)
+        self.rassemblement[camp] = None
+        for f in self.fideles:
+            if f.camp == camp and f.mode == "rejoindre":
+                f.mode, f.cible, f.assaut = "libre", None, None
+        if ch is None:
+            self.evenements.append((camp, "Le rassemblement s'achève sans chevalier"))
+            return
+        ch.mode, ch.cible, ch.assaut, ch.chemin, ch.pause = "chevalier", None, None, None, .5
+        self.effets.append(("prise", ch.x, ch.y, camp))
+        self.evenements.append((camp, f"Le chevalier de force {ch.pop} part au combat !"))
+        self.evenements.append((1 - camp, "Un chevalier ennemi est en marche !"))
 
     def deluge(self, camp, i=0, j=0):
         """Les eaux montent : tout le relief descend d'un niveau."""
@@ -403,6 +427,7 @@ class Monde:
         for f in self.fideles:
             f.mode, f.cible, f.assaut, f.chemin = "armageddon", None, None, None
         self.ralliement = [None, None]
+        self.rassemblement = [None, None]
         self.armageddon = True
         self.champ = None
         self.effets.append(("armageddon", c, c, camp))
@@ -491,7 +516,8 @@ class Monde:
         self.foi[camp] -= cout
         self.ralliement[camp] = [i + .5, j + .5, DUREE_APPEL]
         for f in self.fideles:
-            if f.camp == camp:
+            if f.camp == camp and f.mode not in ("chevalier", "garde", "armageddon") and \
+                    not (f.mode == "rejoindre" and self.rassemblement[camp] is not None):
                 f.mode, f.cible, f.assaut = "appel", None, None
         for hab in list(self.habitations.values()):
             if hab.camp == camp and hab.pop >= 4:
@@ -901,7 +927,7 @@ class Monde:
                 f.x, f.y = f.x + dx / d * pas, f.y + dy / d * pas
             f.cible = None
             return True
-        if f.mode not in ("chevalier", "armageddon"):   # hors d'une demeure, on s'use
+        if f.mode not in ("chevalier", "garde", "armageddon"):   # hors d'une demeure, on s'use
             f.vie -= USURE_DEHORS * dt
             if f.vie <= 0:
                 self.noyes[f.camp] += f.pop
@@ -912,7 +938,7 @@ class Monde:
         if f.pause > 0:
             f.pause -= dt
             return True
-        if f.vie < SEUIL_REFUGE and f.mode not in ("chevalier", "armageddon", "refuge"):
+        if f.vie < SEUIL_REFUGE and f.mode not in ("chevalier", "garde", "armageddon", "refuge", "rejoindre"):
             if f.mode != "libre":               # épuisé : il renonce au drapeau ou à l'assaut
                 f.mode, f.assaut, f.cible = "libre", None, None
             if not self.constructible(ci, cj):  # pas le choix : il rentre dans une demeure de son camp
@@ -920,6 +946,35 @@ class Monde:
                 if hab is not None:
                     f.mode, f.assaut, f.chemin = "refuge", (hab.i, hab.j), None
         # comportement selon le mode
+        r = self.rassemblement[f.camp]
+        if r is not None and f.mode in ("libre", "appel", "assaut", "refuge"):
+            f.mode, f.cible, f.assaut = "rejoindre", None, None     # tant que le sort dure, tous y vont
+        if f.mode == "garde":
+            if r is None or r[3] != f.id:
+                f.mode, f.cible = "chevalier", None
+            else:
+                f.pause = .3                # il attend, l'épée plantée au point de rassemblement
+                return True
+        if f.mode == "rejoindre":
+            if r is None:
+                f.mode, f.cible = "libre", None
+            else:
+                ch = self.chevalier_de(f.camp)
+                bx, by = (ch.x, ch.y) if ch else (r[0], r[1])
+                if math.hypot(bx - f.x, by - f.y) < .6:
+                    if ch is None:          # le premier arrivé devient le chevalier
+                        f.mode, f.cible, f.vie = "garde", None, 1.0
+                        r[3] = f.id
+                        self.effets.append(("prise", f.x, f.y, f.camp))
+                        return True
+                    ch.pop += f.pop
+                    self.effets.append(("rallie", f.x, f.y, f.camp))
+                    return False
+                f.cible = (bx, by)
+                self.avancer(f, dt)
+                if f.cible is None:         # bloqué par l'eau : il patiente
+                    f.pause = .8
+                return True
         if f.mode == "appel":
             r = self.ralliement[f.camp]
             if r is None:
@@ -1143,6 +1198,11 @@ class Monde:
                 r[2] -= dt
                 if r[2] <= 0:
                     self.ralliement[c] = None
+            r = self.rassemblement[c]
+            if r is not None:
+                r[2] -= dt
+                if r[2] <= 0:
+                    self.fin_rassemblement(c)
         self.t_influence -= dt
         if self.t_influence <= 0:
             self.t_influence = .25
@@ -1174,6 +1234,7 @@ class Monde:
             "noy": self.noyes,
             "gag": self.gagnant,
             "ral": [None if r is None else [round(r[0], 2), round(r[1], 2), round(r[2], 1)] for r in self.ralliement],
+            "ras": [None if r is None else [round(r[0], 2), round(r[1], 2), round(r[2], 1), r[3]] for r in self.rassemblement],
             "hab": [[h.i, h.j, h.pop, h.niveau, h.camp] for h in self.habitations.values()],
             "fid": [[f.id, round(f.x, 3), round(f.y, 3), f.pop, f.camp, CODES_MODE[f.mode], f.duel is not None, round(f.vie, 2)]
                     for f in self.fideles],
@@ -1198,6 +1259,7 @@ class Monde:
         self.limite_influence = bool(d["inf"])
         self.armageddon = bool(d.get("arm"))
         self.ralliement = [None if r is None else list(r) for r in d["ral"]]
+        self.rassemblement = [None if r is None else list(r) for r in d.get("ras", [None, None])]
         if "h" in d and len(d["h"]) == NV * NV:
             s = d["h"]
             for i in range(NV):

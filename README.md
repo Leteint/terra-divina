@@ -85,7 +85,7 @@ La musique est composée par le jeu lui-même (nappes d'accords et harpe en ré 
 |---|---|---|
 | Appel aux armes | 40 | rassemble ses fidèles autour d'un drapeau |
 | Marécage | 90 | change la zone visée en marais, même chez l'ennemi : on n'y bâtit plus, les fidèles qui y entrent sont engloutis ; remodeler la terre l'assèche |
-| Chevalier | 120 | tous ses fidèles en route (et la moitié de l'habitation la plus proche) s'unissent en un chevalier, qui part raser les habitations ennemies par la terre ferme |
+| Chevalier | 120 | on choisit un point de rassemblement : tant que le sort dure (45 s au plus), tous les fidèles du camp qui sont dehors y marchent et s'unissent en un chevalier, de plus en plus fort. Relancer le sort (touche 6 ou bouton, gratuit) met fin au rassemblement : le chevalier part raser les habitations ennemies par la terre ferme |
 | Séisme | 150 | la terre se déforme, les habitations touchées s'écroulent |
 | Montagne | 200 | une montagne surgit sur la zone visée, même hors de son territoire |
 | Déluge | 450 | les eaux montent : tout le relief descend d'un niveau |

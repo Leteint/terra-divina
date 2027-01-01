@@ -26,7 +26,7 @@ DESCRIPTIONS = [
     "Clic ou Entrée : plantez le drapeau — vos fidèles s'y rassemblent et attaquent",
     "Clic : un marécage sur la zone visée, même chez l'ennemi (il engloutit les fidèles)",
     "Clic : une montagne surgit sur la zone visée, même hors de votre territoire",
-    "Clic : vos fidèles en route s'unissent en un chevalier qui part raser l'ennemi",
+    "Clic : point de rassemblement, vos fidèles s'y unissent en un chevalier · relancer (6) : il part raser l'ennemi",
     "Clic n'importe où : les eaux montent, tout le relief descend d'un niveau",
     "Éclate aussitôt au centre, puis plus aucun pouvoir — le peuple à la plus grande force totale (pas la foi) l'emporte",
 ]
@@ -269,6 +269,10 @@ class Partie:
 
     def choisir_outil(self, k):
         """Choisir un pouvoir. L'Armageddon ne se vise pas : il éclate aussitôt au centre de la carte."""
+        if k == CHEVALIER and self.monde.rassemblement[self.camp] is not None:
+            self.outil, self.outil_t = MODELER, 0   # rassemblement en cours : on envoie le chevalier au combat
+            self.executer("chevalier", 0, 0)
+            return
         if k == ARMAGEDDON:
             self.outil, self.outil_t = MODELER, 0
             if self.monde.gagnant is None and not self.perdu and not self.attente_etat:
@@ -359,7 +363,7 @@ class Partie:
             elif sc in (pygame.KSCAN_5, pygame.KSCAN_KP_5) or k == pygame.K_KP5:
                 self.outil = MONTAGNE
             elif sc in (pygame.KSCAN_6, pygame.KSCAN_KP_6) or k == pygame.K_KP6:
-                self.outil = CHEVALIER
+                self.choisir_outil(CHEVALIER)
             elif sc in (pygame.KSCAN_7, pygame.KSCAN_KP_7) or k == pygame.K_KP7:
                 self.outil = DELUGE
             elif sc in (pygame.KSCAN_8, pygame.KSCAN_KP_8) or k == pygame.K_KP8:
@@ -453,7 +457,7 @@ class Partie:
             return True
         for k in range(len(OUTILS_TACTILES)):
             if self.rect_outil(k).collidepoint(pos):
-                if OUTILS_TACTILES[k][1] == ARMAGEDDON:
+                if OUTILS_TACTILES[k][1] == ARMAGEDDON or (OUTILS_TACTILES[k][1] == CHEVALIER and self.monde.rassemblement[self.camp] is not None):
                     self.choisir_outil(ARMAGEDDON)
                 else:
                     self.outil_t = k
@@ -906,13 +910,16 @@ class Partie:
         for k, (nom_p, cout, touche) in enumerate(POUVOIRS if not self.app.tactile else ()):
             r = self.rect_pouvoir(k)
             dispo = m.foi[c] >= max(cout, 1) and not m.armageddon
-            choisi = self.outil == k
+            ras = m.rassemblement[c] if k == CHEVALIER else None
+            if ras is not None:
+                dispo = True
+            choisi = self.outil == k or ras is not None
             panneau(ecran, r, 215, OR if choisi else OR_SOMBRE, 10, (60, 46, 24) if choisi else (16, 20, 34))
             if choisi:
                 pygame.draw.rect(ecran, OR, r.inflate(4, 4), 2, border_radius=12)
             icone_pouvoir(ecran, k, (r.centerx, r.centery - 4), dispo)
             texte(ecran, touche, (r.x + 6, r.y + 3), 12, OR, gras=True)
-            texte(ecran, "1/sommet" if k == 0 else str(cout), (r.centerx, r.bottom - 17), 11,
+            texte(ecran, "1/sommet" if k == 0 else f"attaque {int(ras[2])} s" if ras else str(cout), (r.centerx, r.bottom - 17), 11,
                   (255, 226, 150) if dispo else GRIS, centre=True)
             if r.collidepoint(souris):
                 panneau(ecran, pygame.Rect(14, H - 132, 520, 38), 220)
@@ -992,7 +999,10 @@ class Partie:
             r = self.rect_outil(k)
             cout = POUVOIRS[outil][1]
             dispo = m.foi[c] >= max(cout, 1) and not m.armageddon
-            choisi = self.outil_t == k
+            ras = m.rassemblement[c] if outil == CHEVALIER else None
+            if ras is not None:
+                dispo = True
+            choisi = self.outil_t == k or ras is not None
             panneau(ecran, r, 220, OR if choisi else OR_SOMBRE, 12, (60, 46, 24) if choisi else (16, 20, 34))
             if choisi:
                 pygame.draw.rect(ecran, OR, r.inflate(4, 4), 3, border_radius=14)
@@ -1014,7 +1024,7 @@ class Partie:
                 pygame.draw.polygon(ecran, col, [(cx - 18, cy - 6), (cx - 12, cy - 11), (cx - 12, cy - 1)])
                 pygame.draw.polygon(ecran, col, [(cx + 18, cy - 6), (cx + 12, cy - 11), (cx + 12, cy - 1)])
             texte(ecran, nom, (r.centerx, r.bottom - 34), 14 if len(nom) <= 9 else 12, col, gras=True, centre=True)
-            texte(ecran, str(cout) if cout else "", (r.centerx, r.bottom - 17), 12, col, centre=True)
+            texte(ecran, f"attaque {int(ras[2])} s" if ras else str(cout) if cout else "", (r.centerx, r.bottom - 17), 12, col, centre=True)
         r = self.rect_menu()
         panneau(ecran, r, 220, OR_SOMBRE, 12)
         if self.mode == "client":

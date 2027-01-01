@@ -37,6 +37,10 @@ class IA:
         self.t = self.delai * self.rng.uniform(.7, 1.3)
         c = self.camp
         mes_hab = [h for h in m.habitations.values() if h.camp == c]
+        if m.rassemblement[c] is not None:      # chevalier assez fort (ou temps presque écoulé) : au combat !
+            ch = m.chevalier_de(c)
+            if ch is not None and (ch.pop >= 60 + 40 * self.agressivite or m.rassemblement[c][2] < 8):
+                m.chevalier(c, 0, 0)
         if self.t_relie <= 0:
             self.t_relie = 4.0
             self.relie = m.relies()
@@ -98,8 +102,10 @@ class IA:
     def sorts(self, mes_hab):
         m, c = self.monde, self.camp
         libre = m.foi[c] - self.reserve
-        # le chevalier, quand un passage mène à l'ennemi et qu'assez de fidèles sont en route
-        en_route = sum(f.pop for f in m.fideles if f.camp == c and f.mode != "chevalier")
+        # le chevalier : rassemblement près de l'ennemi quand un passage y mène, puis on l'envoie au combat
+        if m.rassemblement[c] is not None:
+            return False
+        en_route = sum(f.pop for f in m.fideles if f.camp == c and f.mode not in ("chevalier", "garde"))
         if self.relie and en_route >= 25 and libre >= POUVOIRS[CHEVALIER][1] and mes_hab:
             ennemi = self.foyer_ennemi(0)
             if ennemi:
